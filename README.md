@@ -2,7 +2,7 @@
 
 <div align="center">
   <a href="https://flutter.dev" target="_blank">
-    <img src="https://img.shields.io/badge/Framework-Flutter_3.47.8-02569B?logo=flutter" alt="Flutter">
+    <img src="https://img.shields.io/badge/Framework-Flutter_3.50.1-02569B?logo=flutter" alt="Flutter">
   </a>
   <a href="https://dart.dev" target="_blank">
     <img src="https://img.shields.io/badge/Language-Dart-0175C2?logo=dart" alt="Dart">
@@ -137,7 +137,7 @@ macOS 使用 `⌘` 代替下表中的 `Ctrl`。
 
 ## 🚀 快速开始
 
-直接使用可从 [Releases](https://github.com/Joycai/sd-dataset-training-tool/releases) 下载桌面包。源码运行需安装 `pubspec.yaml` 精确指定的 **Flutter 3.47.8**，并使用其自带的 Dart SDK；macOS 最低为 **12.0**。
+直接使用可从 [Releases](https://github.com/Joycai/sd-dataset-training-tool/releases) 下载桌面包。源码运行需安装 `pubspec.yaml` 精确指定的 **Flutter 3.50.1**，并使用其自带的 Dart SDK；macOS 最低为 **12.0**。
 
 ```sh
 git clone https://github.com/Joycai/sd-dataset-training-tool.git

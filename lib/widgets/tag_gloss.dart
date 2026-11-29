@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/tag_translation.dart';
 import '../services/tag_translation_service.dart';

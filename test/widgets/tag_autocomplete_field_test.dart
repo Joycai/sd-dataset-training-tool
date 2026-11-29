@@ -1,10 +1,11 @@
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
+import 'package:dataset_training_tool/l10n/delegates.dart';
 import 'package:dataset_training_tool/services/tag_dictionary_service.dart';
 import 'package:dataset_training_tool/theme/app_theme.dart';
 import 'package:dataset_training_tool/widgets/tag_autocomplete_field.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 const _csv = '''
 1girl,0,5113288,"1girls,sole_female"
@@ -29,7 +30,7 @@ void main() {
   Widget harness({TagInsertStyle style = const TagInsertStyle()}) {
     return MaterialApp(
       theme: buildAppTheme(Brightness.dark),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: Center(

@@ -1,8 +1,21 @@
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:reorderable_grid_view/reorderable_grid_view.dart';
 
 import '../theme/app_theme.dart';
+
+/// The proxy reorderable_grid_view lifts into the overlay while a chip is
+/// dragged.
+///
+/// The package still builds on the SDK's `package:flutter/material.dart`, and
+/// its default proxy wraps the dragged item in that legacy `Material` — which
+/// a `material_ui` ink response cannot see, so the drag trips
+/// debugCheckHasMaterial. Supplying the proxy keeps it on this side of the
+/// migration, at the elevation the package used.
+final DragWidgetBuilderV2 tagDragProxy = DragWidgetBuilderV2(
+  builder: (index, child, screenshot) => Material(elevation: 3, child: child),
+);
 
 /// Compact icon button used in panel headers and overlay pills.
 class PanelIconButton extends StatelessWidget {

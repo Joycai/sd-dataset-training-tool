@@ -1,6 +1,6 @@
 import 'package:dataset_training_tool/theme/app_theme.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The refresh spec quotes the neutral ramp as concrete hex values. The
 /// palette derives them from the accent hue instead, so it can only match

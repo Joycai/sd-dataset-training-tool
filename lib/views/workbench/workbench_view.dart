@@ -1,8 +1,9 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -301,8 +302,15 @@ class _WorkbenchViewState extends State<WorkbenchView> {
   }
 
   Future<void> _openFolder() async {
-    final directory = await FilePicker.getDirectoryPath();
-    if (directory == null || !mounted) return;
+    // pickDirectory() returns a Uri; on the desktop platforms this app targets
+    // it is always a file:// URI wrapping the native path. It is built with
+    // Uri.directory, so toFilePath() hands back a trailing separator that
+    // getDirectoryPath() never produced — normalize it away. The root string is
+    // persisted and compared verbatim (image-operation journals reject a root
+    // that differs by even that separator), so it must keep its old shape.
+    final directoryUri = await FilePicker.pickDirectory();
+    if (directoryUri == null || !mounted) return;
+    final directory = p.normalize(directoryUri.toFilePath());
     // The tag filter and the undo history both reference the previous
     // dataset's contents; a running batch would keep writing into it. The
     // agent conversation is likewise about the old dataset.

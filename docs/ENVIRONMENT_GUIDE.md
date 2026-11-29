@@ -14,7 +14,7 @@
 
 | 项目 | 要求 |
 |------|------|
-| Flutter SDK | **3.47.8（精确版本）**（使用其自带的 Dart SDK；项目语言约束为 `>=3.9.0 <4.0.0`，见 [pubspec.yaml](../pubspec.yaml)） |
+| Flutter SDK | **3.50.1（精确版本）**（使用其自带的 Dart SDK；项目语言约束为 `>=3.9.0 <4.0.0`，见 [pubspec.yaml](../pubspec.yaml)） |
 | 渠道 | stable |
 
 CI 与发布工作流都从 `pubspec.yaml` 读取 Flutter 精确版本。本地版本不匹配时请切换 SDK，不要通过升级依赖绕过。
