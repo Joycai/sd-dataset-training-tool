@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
+import 'package:dataset_training_tool/l10n/delegates.dart';
 import 'package:dataset_training_tool/services/ai_tagger_service.dart';
 import 'package:dataset_training_tool/services/settings_service.dart';
 import 'package:dataset_training_tool/state/ai_tagger_state.dart';
@@ -12,10 +13,10 @@ import 'package:dataset_training_tool/views/panels/ai_compare_view.dart';
 import 'package:dataset_training_tool/views/panels/caption_panel.dart';
 import 'package:dataset_training_tool/widgets/panel_widgets.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kSecondaryButton;
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart';
@@ -95,7 +96,7 @@ void main() {
       ],
       child: MaterialApp(
         theme: buildAppTheme(Brightness.dark),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: const Scaffold(body: CaptionPanel()),
       ),

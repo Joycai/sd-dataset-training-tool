@@ -6,8 +6,8 @@ import 'package:dataset_training_tool/state/editor_session.dart';
 import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:dataset_training_tool/utils/tag_text.dart';
 import 'package:dataset_training_tool/widgets/json_caption_view.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 // 1x1 transparent PNG.

@@ -1,12 +1,13 @@
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
+import 'package:dataset_training_tool/l10n/delegates.dart';
 import 'package:dataset_training_tool/models/image_operation.dart';
 import 'package:dataset_training_tool/models/image_operation_plan.dart';
 import 'package:dataset_training_tool/state/dataset_state.dart';
 import 'package:dataset_training_tool/state/image_operation_state.dart';
 import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:dataset_training_tool/views/panels/image_operation_review.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   for (final language in ['en', 'zh']) {
@@ -46,7 +47,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           locale: Locale(language),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (context) => Scaffold(
@@ -91,7 +92,7 @@ void main() {
     addTearDown(dataset.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => Scaffold(

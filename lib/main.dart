@@ -4,10 +4,11 @@ import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'l10n/app_localizations.dart';
+import 'l10n/delegates.dart';
 import 'services/settings_service.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
@@ -118,7 +119,7 @@ class DatasetToolkitApp extends StatelessWidget {
         display: appState.tagGlossDisplay,
         child: MaterialApp(
           onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: appState.currentLocale,
           theme: buildAppTheme(

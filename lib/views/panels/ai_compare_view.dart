@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart';
 
@@ -219,6 +219,7 @@ class _AiCompareViewState extends State<AiCompareView> {
             // delete tap on missing chips working.
             child: ReorderableWrapperWidget(
               onReorder: session.reorderTag,
+              dragWidgetBuilder: tagDragProxy,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Wrap(

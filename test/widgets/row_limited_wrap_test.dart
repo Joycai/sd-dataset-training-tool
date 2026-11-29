@@ -1,6 +1,6 @@
 import 'package:dataset_training_tool/widgets/row_limited_wrap.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Fixed-size boxes: the packing is what is under test, not text metrics.
 Widget _harness({

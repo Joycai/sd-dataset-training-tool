@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
+import 'package:dataset_training_tool/l10n/delegates.dart';
 import 'package:dataset_training_tool/models/llm_models.dart';
 import 'package:dataset_training_tool/services/llm/llm_client.dart';
 import 'package:dataset_training_tool/theme/app_theme.dart';
 import 'package:dataset_training_tool/views/dialogs/llm_probe_dialog.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// An inspector whose `sendProbe` hangs until [finish] is called — the
 /// "still running" window the Stop button has to work inside. A fresh
@@ -54,7 +55,7 @@ const _model = LlmModelConfig(
 
 Widget _harness(LlmEndpointInspector inspector) => MaterialApp(
   theme: buildAppTheme(Brightness.dark),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  localizationsDelegates: appLocalizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
     body: Builder(

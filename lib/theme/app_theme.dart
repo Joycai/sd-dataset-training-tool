@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Fixed design tokens. The accent means "selection / focus" only — data
 /// states (ok/warn/danger) never reuse it and stay constant across theme

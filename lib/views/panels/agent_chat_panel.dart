@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:markdown_widget/markdown_widget.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../agent/agent_session.dart';
@@ -197,23 +197,38 @@ class _AgentChatPanelState extends State<AgentChatPanel> {
       children: [
         Expanded(
           child: chat.hasProfile || chat.entries.isNotEmpty
-              ? ListView.builder(
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-                  itemCount: chat.entries.length,
-                  itemBuilder: (context, index) => _EntryRow(
-                    entry: chat.entries[index],
-                    // The bubble still growing renders as plain text: parsing
-                    // the accumulated markdown on every delta is O(len²) over
-                    // one reply. It becomes markdown on the next rebuild
-                    // after its last delta (a tool call or the run's end).
-                    streaming: chat.busy && index == chat.entries.length - 1,
-                    // Only the failure at the end of the transcript can be
-                    // retried: anything above it has been overtaken by
-                    // whatever the conversation did next.
-                    onRetry: index == chat.entries.length - 1 && chat.canRetry
-                        ? chat.retry
-                        : null,
+              // markdown_widget still builds on the SDK's
+              // package:flutter/material.dart: its SelectionArea asks for the
+              // legacy MaterialLocalizations and its list bullets read the
+              // legacy Theme. The bridge republishes this app's theme and
+              // Material strings as those legacy ones, so the markdown follows
+              // the app instead of falling back to light English defaults. It
+              // is deprecated only as a migration aid, to be dropped once the
+              // package moves to material_ui.
+              //
+              // Once around the whole transcript, not per bubble: the bridge
+              // rebuilds a full legacy ThemeData every build, and this panel
+              // rebuilds on every streaming delta.
+              // ignore: deprecated_member_use
+              ? MaterialUiCompatibilityBridge(
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                    itemCount: chat.entries.length,
+                    itemBuilder: (context, index) => _EntryRow(
+                      entry: chat.entries[index],
+                      // The bubble still growing renders as plain text: parsing
+                      // the accumulated markdown on every delta is O(len²) over
+                      // one reply. It becomes markdown on the next rebuild
+                      // after its last delta (a tool call or the run's end).
+                      streaming: chat.busy && index == chat.entries.length - 1,
+                      // Only the failure at the end of the transcript can be
+                      // retried: anything above it has been overtaken by
+                      // whatever the conversation did next.
+                      onRetry: index == chat.entries.length - 1 && chat.canRetry
+                          ? chat.retry
+                          : null,
+                    ),
                   ),
                 )
               : _NoProfileHint(),
