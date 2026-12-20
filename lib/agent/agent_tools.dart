@@ -47,20 +47,36 @@ AgentToolResult toolError(String message) =>
 typedef AgentToolHandler =
     Future<AgentToolResult> Function(Map<String, dynamic> args);
 
+/// What state write approval must snapshot before and after the user approves
+/// a write tool call.
+enum WriteGuardScope {
+  /// Only guards dataset scope identity, root directory, and active caption
+  /// extension (no caption files are read). Use for write tools that do not
+  /// mutate caption files (tag library, image preprocessing).
+  none,
+
+  /// Guards dataset scope identity plus the affected caption files on disk.
+  captions,
+}
+
 class AgentTool {
   const AgentTool({
     required this.spec,
     required this.handler,
     this.isWrite = false,
+    this.writeGuard = WriteGuardScope.captions,
     this.confirmWhen,
   });
 
   final AgentToolSpec spec;
   final AgentToolHandler handler;
 
-  /// Write tools mutate caption files; the session may gate them behind a
-  /// user confirmation (Phase 2).
+  /// Write tools mutate state; the session may gate them behind a user
+  /// confirmation.
   final bool isWrite;
+
+  /// What approval confirmation checks for drift while waiting on the user.
+  final WriteGuardScope writeGuard;
 
   /// For a tool where only *some* calls destroy something: given the decoded
   /// arguments, whether this particular call needs the user's confirmation.

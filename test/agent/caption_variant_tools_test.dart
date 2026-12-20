@@ -5,6 +5,8 @@ import 'package:dataset_training_tool/agent/agent_tools.dart';
 import 'package:dataset_training_tool/agent/caption_variant_tools.dart';
 import 'package:dataset_training_tool/agent/dataset_tools.dart';
 import 'package:dataset_training_tool/models/caption_type.dart';
+import 'package:dataset_training_tool/models/operation_context.dart';
+import 'package:dataset_training_tool/services/dataset_store.dart';
 import 'package:dataset_training_tool/state/dataset_state.dart';
 import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -151,6 +153,45 @@ void main() {
       expect(result.isError, isTrue);
       expect(result.text, contains('.ntxt'));
     });
+
+    test(
+      'full-scope audit stops early when OperationContext is cancelled',
+      () async {
+        var stopped = false;
+        final ctx = OperationContext(cancelled: () => stopped);
+        final store = _CancellingStore(
+          cancelAfterCalls: 1,
+          onCancel: () => stopped = true,
+        );
+        final cancelDataset = DatasetState(store: store);
+        addTearDown(cancelDataset.dispose);
+        await cancelDataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.txt',
+        );
+        final cancelTagOps = TagOps(dataset: cancelDataset);
+        addTearDown(cancelTagOps.dispose);
+        final cancelDeps = DatasetToolsDeps(
+          dataset: cancelDataset,
+          rootDir: () => tempDir.path,
+          libraryTags: () => const [],
+          tagGroups: () => const [],
+          captionTypes: () => _types,
+        );
+        final cancelRegistry = ToolRegistry(
+          buildCaptionVariantTools(cancelDeps, cancelTagOps),
+        );
+
+        final result = await ctx.run(
+          () => cancelRegistry.dispatch('check_caption_variants', '{}'),
+        );
+        expect(result.isError, isFalse);
+        // 3 images x 2 non-active types = 6 checks normally; cancelling after
+        // the first call must stop before scanning the remaining images/types.
+        expect(store.calls, 1);
+      },
+    );
   });
 
   group('read_caption_file', () {
@@ -624,4 +665,19 @@ void main() {
       expect(decoded['quality'], ['']);
     });
   });
+}
+
+class _CancellingStore extends DatasetStore {
+  _CancellingStore({required this.cancelAfterCalls, required this.onCancel});
+
+  final int cancelAfterCalls;
+  final void Function() onCancel;
+  int calls = 0;
+
+  @override
+  Future<bool> isNonEmptyFile(String path) async {
+    calls++;
+    if (calls >= cancelAfterCalls) onCancel();
+    return super.isNonEmptyFile(path);
+  }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../agent/agent_session.dart';
@@ -270,7 +271,23 @@ class AgentChatState extends ChangeNotifier {
   Future<void> startCharacterSheet(
     CharacterSheetInput input, {
     required String summary,
-  }) => send(buildCharacterSheetTask(input), display: summary);
+  }) async {
+    if (_busy || app.activeLlmProfile == null) return;
+    if (!app.isAgentToolPackEnabled(AgentToolPack.mergeRules)) {
+      await app.updateAgentToolPack(AgentToolPack.mergeRules, true);
+      if (_disposed || _busy || app.activeLlmProfile == null) return;
+    }
+    // If a session is already open from earlier turns without the merge-rules
+    // pack, drop it so `send` builds a fresh session whose registry includes
+    // `propose_merge_rules`.
+    if (_session != null &&
+        _session!.registry.find('propose_merge_rules') == null) {
+      _session!.stop();
+      _session = null;
+      _allowAllWrites = false;
+    }
+    await send(buildCharacterSheetTask(input), display: summary);
+  }
 
   Future<void> send(String input, {String? display}) async {
     final text = input.trim();
@@ -448,35 +465,119 @@ class AgentChatState extends ChangeNotifier {
     }
   }
 
+  static const _singleImageCaptionWriteTools = {
+    'write_caption',
+    'reorder_caption',
+    'write_caption_file',
+  };
+
+  static const _extensionArgKeys = [
+    'extension',
+    'source_extension',
+    'target_extension',
+    'expect_tags_from',
+  ];
+
   /// Gate for write tools: transparent when confirmation is off or the user
   /// chose "allow all" for this conversation; otherwise blocks until the
   /// panel's confirmation bar resolves.
-  Future<String> _captionSnapshot() async {
+  Future<String> _writeSnapshot(AgentTool tool, ChatToolCall call) async {
     final identity = dataset.scopeIdentity;
-    final captions = <String, String?>{};
-    for (final file in dataset.scopedFiles) {
-      for (final type in app.captionTypes) {
-        final path = captionPathOf(file.path, type.extension);
-        captions[path] = await dataset.store.readCaption(path);
+    final root = app.browsingDirectory;
+    final sink = _DigestSink();
+    final hasher = sha256.startChunkedConversion(sink);
+    void feed(String value) {
+      final bytes = utf8.encode(value);
+      hasher.add(utf8.encode('${bytes.length}:'));
+      hasher.add(bytes);
+      hasher.add(const [0]);
+    }
+
+    feed(identity);
+    feed(root ?? '');
+    feed(app.captionExtension);
+
+    if (tool.writeGuard == WriteGuardScope.captions) {
+      Map<String, dynamic>? args;
+      var parsed = true;
+      try {
+        final decoded = call.argumentsJson.trim().isEmpty
+            ? <String, dynamic>{}
+            : jsonDecode(call.argumentsJson);
+        if (decoded is Map<String, dynamic>) {
+          args = decoded;
+        } else {
+          parsed = false;
+        }
+      } on FormatException {
+        parsed = false;
+      }
+
+      final types = app.captionTypes;
+      final extensions = <String>{};
+      if (!parsed || call.name == 'undo_last_operation') {
+        for (final t in types) {
+          extensions.add(t.extension);
+        }
+      } else if (args != null) {
+        for (final key in _extensionArgKeys) {
+          final raw = args[key];
+          if (raw is! String || raw.trim().isEmpty) continue;
+          final matched = findCaptionType(types, raw);
+          if (matched != null) extensions.add(matched.extension);
+        }
+      }
+      if (extensions.isEmpty) {
+        extensions.add(app.captionExtension);
+      }
+
+      List<String> targetImages;
+      if (_singleImageCaptionWriteTools.contains(call.name) &&
+          args != null &&
+          root != null &&
+          args['path'] is String) {
+        final resolved = resolveImageKey(
+          dataset,
+          root,
+          (args['path'] as String).trim(),
+        );
+        targetImages = resolved != null
+            ? [resolved]
+            : [for (final f in dataset.scopedFiles) f.path];
+      } else {
+        targetImages = [for (final f in dataset.scopedFiles) f.path];
+      }
+
+      final orderedExtensions = extensions.toList()..sort();
+      for (final filePath in targetImages) {
+        for (final ext in orderedExtensions) {
+          final path = captionPathOf(filePath, ext);
+          final text = await dataset.store.readCaption(path);
+          feed(path);
+          if (text == null) {
+            hasher.add(const [0]);
+          } else {
+            hasher.add(const [1]);
+            feed(text);
+          }
+        }
       }
     }
+
+    hasher.close();
     if (identity != dataset.scopeIdentity) {
       throw StateError('Dataset scope changed');
     }
-    return jsonEncode({
-      'identity': identity,
-      'root': app.browsingDirectory,
-      'type': app.captionExtension,
-      'captions': captions,
-    });
+    return sink.value.toString();
   }
 
   Future<bool> _confirmWrite(AgentTool tool, ChatToolCall call) async {
     if (!app.agentConfirmWrites || _allowAllWrites) return true;
     final session = _session;
+    final checkCaptions = tool.writeGuard == WriteGuardScope.captions;
     try {
-      await tagOps.beforeMutate?.call();
-      final before = await _captionSnapshot();
+      if (checkCaptions) await tagOps.beforeMutate?.call();
+      final before = await _writeSnapshot(tool, call);
       if (session != _session || session?.cancelled == true || _disposed) {
         return false;
       }
@@ -498,8 +599,8 @@ class AgentChatState extends ChangeNotifier {
           _disposed) {
         return false;
       }
-      await tagOps.beforeMutate?.call();
-      final unchanged = before == await _captionSnapshot();
+      if (checkCaptions) await tagOps.beforeMutate?.call();
+      final unchanged = before == await _writeSnapshot(tool, call);
       if (!unchanged) {
         _allowAllWrites = false;
         entries.add(
@@ -807,4 +908,16 @@ class AgentChatState extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+class _DigestSink implements Sink<Digest> {
+  late Digest value;
+
+  @override
+  void add(Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
 }

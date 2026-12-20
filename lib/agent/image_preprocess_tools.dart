@@ -21,6 +21,7 @@ List<AgentTool> buildImagePreprocessTools(
     bool write = false,
   }) => AgentTool(
     isWrite: write,
+    writeGuard: WriteGuardScope.none,
     spec: AgentToolSpec(
       name: name,
       description: description,

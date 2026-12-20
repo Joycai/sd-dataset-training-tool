@@ -110,7 +110,9 @@ List<AgentTool> buildCaptionVariantTools(
       final present = {for (final t in types) t.extension: 0};
       final missing = <String>[];
       for (final f in d.scopedFiles) {
+        if (OperationContext.stopped) break;
         for (final t in types) {
+          if (OperationContext.stopped) break;
           if (await _hasVariant(d, t, f.path)) {
             present[t.extension] = present[t.extension]! + 1;
           } else if (t.extension == missingType?.extension) {

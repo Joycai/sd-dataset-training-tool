@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dataset_training_tool/agent/agent_session.dart';
 import 'package:dataset_training_tool/agent/agent_tools.dart';
+import 'package:dataset_training_tool/agent/character_sheet.dart';
 import 'package:dataset_training_tool/models/agent_tool_pack.dart';
 import 'package:dataset_training_tool/models/llm_models.dart';
 import 'package:dataset_training_tool/services/settings_service.dart';
@@ -12,6 +13,8 @@ import 'package:dataset_training_tool/state/dataset_state.dart';
 import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../agent/agent_session_test.dart' show FakeLlmClient;
 
 const _profile = LlmProviderProfile(id: 'p', name: 'fake', model: 'm');
 
@@ -185,5 +188,140 @@ void main() {
       expect(bare, contains('get_dataset_overview'));
       expect(bare, contains('sort_captions_everywhere'));
     });
+  });
+
+  group('startCharacterSheet', () {
+    Future<AgentChatState> makeChat(
+      AppState appState,
+      FakeLlmClient client,
+    ) async {
+      await appState.updateLlmProviders([
+        const LlmProvider(
+          id: 'fake',
+          name: 'Fake',
+          models: [LlmModelConfig(id: 'fake', modelId: 'fake')],
+        ),
+      ]);
+      final dataset = DatasetState();
+      final ai = AiTaggerState(SettingsService());
+      final tagOps = TagOps(dataset: dataset);
+      final chat = AgentChatState(
+        app: appState,
+        dataset: dataset,
+        tagOps: tagOps,
+        aiTagger: ai,
+        clients: {LlmApiKind.openaiCompat: client},
+      );
+      addTearDown(chat.dispose);
+      addTearDown(tagOps.dispose);
+      addTearDown(ai.dispose);
+      addTearDown(dataset.dispose);
+      return chat;
+    }
+
+    const proposeArgs =
+        '{"character":"alice","trigger_word":"alice_lora",'
+        '"identity_tags":["1girl"],"conflict_tags":[],"garments":[]}';
+
+    test(
+      'auto-enables mergeRules pack on a fresh session with defaults',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final appState = AppState(SettingsService());
+        await appState.loadSettings();
+        expect(
+          appState.isAgentToolPackEnabled(AgentToolPack.mergeRules),
+          isFalse,
+        );
+        final client = FakeLlmClient([
+          [
+            ToolCallsReady([
+              const ChatToolCall(
+                id: 'propose',
+                name: 'propose_merge_rules',
+                argumentsJson: proposeArgs,
+              ),
+            ]),
+            StreamDone(),
+          ],
+          [TextDelta('done'), StreamDone()],
+        ]);
+        final chat = await makeChat(appState, client);
+
+        await chat.startCharacterSheet(
+          const CharacterSheetInput(
+            character: 'alice',
+            triggerWord: 'alice_lora',
+            identityTags: '1girl',
+          ),
+          summary: 'character sheet alice',
+        );
+
+        expect(
+          appState.isAgentToolPackEnabled(AgentToolPack.mergeRules),
+          isTrue,
+        );
+        expect(
+          chat.entries.where((e) => e.kind == AgentEntryKind.rules),
+          hasLength(1),
+        );
+        expect(
+          chat.entries.where((e) => e.kind == AgentEntryKind.tool && e.isError),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'rebuilds an existing session created before mergeRules was enabled',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final appState = AppState(SettingsService());
+        await appState.loadSettings();
+        final client = FakeLlmClient([
+          [TextDelta('hello back'), StreamDone()],
+          [
+            ToolCallsReady([
+              const ChatToolCall(
+                id: 'propose',
+                name: 'propose_merge_rules',
+                argumentsJson: proposeArgs,
+              ),
+            ]),
+            StreamDone(),
+          ],
+          [TextDelta('done'), StreamDone()],
+        ]);
+        final chat = await makeChat(appState, client);
+
+        await chat.send('hello');
+        expect(
+          appState.isAgentToolPackEnabled(AgentToolPack.mergeRules),
+          isFalse,
+        );
+
+        await chat.startCharacterSheet(
+          const CharacterSheetInput(
+            character: 'alice',
+            triggerWord: 'alice_lora',
+            identityTags: '1girl',
+          ),
+          summary: 'character sheet alice',
+        );
+
+        expect(
+          appState.isAgentToolPackEnabled(AgentToolPack.mergeRules),
+          isTrue,
+        );
+        expect(
+          chat.entries.where((e) => e.kind == AgentEntryKind.rules),
+          hasLength(1),
+        );
+        expect(
+          chat.entries.where((e) => e.kind == AgentEntryKind.tool && e.isError),
+          isEmpty,
+        );
+      },
+    );
   });
 }

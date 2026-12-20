@@ -331,6 +331,8 @@ List<AgentTool> buildWriteTools(DatasetToolsDeps deps, TagOps tagOps) => [
     AgentTool(
       spec: tool.spec,
       isWrite: tool.isWrite,
+      writeGuard: tool.writeGuard,
+      confirmWhen: tool.confirmWhen,
       handler: guardBusy(tagOps, tool.handler),
     ),
 ];
