@@ -4,18 +4,11 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import '../agent/agent_registry_builder.dart';
 import '../agent/agent_session.dart';
 import '../agent/agent_tools.dart';
-import '../agent/caption_edit_tools.dart';
-import '../agent/caption_variant_tools.dart';
 import '../agent/character_sheet.dart';
-import '../agent/dataset_tools.dart';
-import '../agent/image_preprocess_tools.dart';
-import '../agent/json_caption_tools.dart';
-import '../agent/media_tools.dart';
-import '../agent/merge_rule_tools.dart';
-import '../agent/tag_library_tools.dart';
-import '../agent/tag_translation_tools.dart';
+import '../agent/dataset_tool_helpers.dart';
 import '../models/agent_tool_pack.dart';
 import '../models/caption_type.dart';
 import '../models/llm_models.dart';
@@ -465,19 +458,6 @@ class AgentChatState extends ChangeNotifier {
     }
   }
 
-  static const _singleImageCaptionWriteTools = {
-    'write_caption',
-    'reorder_caption',
-    'write_caption_file',
-  };
-
-  static const _extensionArgKeys = [
-    'extension',
-    'source_extension',
-    'target_extension',
-    'expect_tags_from',
-  ];
-
   /// Gate for write tools: transparent when confirmation is off or the user
   /// chose "allow all" for this conversation; otherwise blocks until the
   /// panel's confirmation bar resolves.
@@ -497,7 +477,8 @@ class AgentChatState extends ChangeNotifier {
     feed(root ?? '');
     feed(app.captionExtension);
 
-    if (tool.writeGuard == WriteGuardScope.captions) {
+    final guard = tool.writeGuard;
+    if (guard.checksCaptions) {
       Map<String, dynamic>? args;
       var parsed = true;
       try {
@@ -515,12 +496,12 @@ class AgentChatState extends ChangeNotifier {
 
       final types = app.captionTypes;
       final extensions = <String>{};
-      if (!parsed || call.name == 'undo_last_operation') {
+      if (!parsed || guard.allTypes) {
         for (final t in types) {
           extensions.add(t.extension);
         }
       } else if (args != null) {
-        for (final key in _extensionArgKeys) {
+        for (final key in guard.extensionArgs) {
           final raw = args[key];
           if (raw is! String || raw.trim().isEmpty) continue;
           final matched = findCaptionType(types, raw);
@@ -532,14 +513,12 @@ class AgentChatState extends ChangeNotifier {
       }
 
       List<String> targetImages;
-      if (_singleImageCaptionWriteTools.contains(call.name) &&
-          args != null &&
-          root != null &&
-          args['path'] is String) {
+      if (guard.singleImageArg case final pathKey?
+          when args != null && root != null && args[pathKey] is String) {
         final resolved = resolveImageKey(
           dataset,
           root,
-          (args['path'] as String).trim(),
+          (args[pathKey] as String).trim(),
         );
         targetImages = resolved != null
             ? [resolved]
@@ -574,7 +553,7 @@ class AgentChatState extends ChangeNotifier {
   Future<bool> _confirmWrite(AgentTool tool, ChatToolCall call) async {
     if (!app.agentConfirmWrites || _allowAllWrites) return true;
     final session = _session;
-    final checkCaptions = tool.writeGuard == WriteGuardScope.captions;
+    final checkCaptions = tool.writeGuard.checksCaptions;
     try {
       if (checkCaptions) await tagOps.beforeMutate?.call();
       final before = await _writeSnapshot(tool, call);
@@ -725,133 +704,29 @@ class AgentChatState extends ChangeNotifier {
   /// which optional packs earn a place — can be asserted without standing up
   /// a whole session.
   @visibleForTesting
-  ToolRegistry buildRegistry(LlmProviderProfile profile) {
-    final deps = DatasetToolsDeps(
-      dataset: dataset,
-      rootDir: () => app.browsingDirectory,
-      libraryTags: () => app.commonTags,
-      tagGroups: () => app.tagGroups,
-      captionTypes: () => app.enabledCaptionTypes,
-    );
-    // With a single tag-list type the variant tools are pure noise in the
-    // prompt. A lone JSON or prose type is a different story: the tag tools
-    // cannot rewrite those files at all, so the raw read/write tools are the
-    // only ones that work. Types enabled mid-conversation arrive with the
-    // next session.
-    final multiType = app.enabledCaptionTypes.length > 1;
-    final structuredTypes = app.enabledCaptionTypes.any(
-      (t) => !t.format.isTagList,
-    );
-    final jsonTypes = app.enabledCaptionTypes.any(
-      (t) => t.format == CaptionFormat.json,
-    );
-    return ToolRegistry([
-      ...buildReadOnlyTools(deps),
-      if (imageOperations case final operations?)
-        ...buildImagePreprocessTools(
-          operations,
-          supportsVision: profile.supportsVision,
-        ),
-      ...buildWriteTools(deps, tagOps),
-      // Unconditional despite living beside the variant tools: editing tags in
-      // bulk is core, and it takes an extension only so a non-active type is
-      // reachable too.
-      ...buildCaptionEditTools(deps, tagOps),
-      if (multiType || structuredTypes)
-        ...buildCaptionVariantTools(deps, tagOps),
-      if (jsonTypes) ...buildJsonCaptionTools(deps, tagOps),
-      ...buildTaggerTools(deps, aiTagger),
-      if (profile.supportsVision) ...buildVisionTools(deps),
-      // Optional packs. Their schemas ride along on every single turn, so a
-      // pack the user never asks for is a standing tax on the context window,
-      // not a one-off — see AgentToolPack.
-      if (app.isAgentToolPackEnabled(AgentToolPack.mergeRules))
-        ...buildMergeRuleTools(_saveMergeRules),
-      if (app.isAgentToolPackEnabled(AgentToolPack.tagLibrary))
-        ...buildTagLibraryTools(
-          TagLibraryToolsDeps(
-            libraryTags: () => app.commonTags,
-            tagGroups: () => app.tagGroups,
-            addTags: app.addCommonTags,
-            removeTags: app.removeCommonTags,
-            createGroup: app.createTagGroup,
-            updateGroup: app.updateTagGroup,
-            deleteGroup: app.deleteTagGroup,
-            reorderGroups: app.setTagGroupOrder,
-            moveTags: app.moveTagsToGroup,
-          ),
-        ),
-      if (app.isAgentToolPackEnabled(AgentToolPack.tagTranslation))
-        ...buildTagTranslationTools(
-          TagTranslationToolsDeps(
-            glossary: app.tagTranslations,
-            dictionary: app.tagDictionary,
-            dataset: dataset,
-            libraryTags: () => app.commonTags,
-          ),
-        ),
-      _buildAskUserTool(),
-    ]);
-  }
+  ToolRegistry buildRegistry(LlmProviderProfile profile) =>
+      buildAgentToolRegistry(
+        app: app,
+        dataset: dataset,
+        tagOps: tagOps,
+        aiTagger: aiTagger,
+        imageOperations: imageOperations,
+        profile: profile,
+        onSaveMergeRules: _saveMergeRules,
+        askUserTool: _buildAskUserTool(),
+      );
 
   AgentSession _createSession(LlmProviderProfile profile) {
-    final multiType = app.enabledCaptionTypes.length > 1;
-    // Any non-default format has to reach the prompt even when it is the only
-    // type: an Anima Tag caption written with the plain tag grammar loses its
-    // natural-language tail, and the model can only know that from here.
-    final specialFormats = app.enabledCaptionTypes.any(
-      (t) => t.format != CaptionFormat.tags,
-    );
-    final jsonTypes = app.enabledCaptionTypes.any(
-      (t) => t.format == CaptionFormat.json,
-    );
-    final root = app.browsingDirectory;
-    final scope = dataset.activeSubdirectory;
-    final summary = root == null
-        ? 'no dataset directory is open yet'
-        : '$root — ${dataset.totalCount} images '
-              '(${dataset.taggedCount} captioned), '
-              '${dataset.datasetTags.length} unique tags'
-              // Only the counts above are scoped, so say so here rather than
-              // letting them read as the whole dataset's.
-              '${scope == null ? '' : '; scope: subdirectory '
-                        '"${scope.isEmpty ? '.' : scope}" only'}';
     return AgentSession(
       client: _clients[profile.kind]!,
       registry: buildRegistry(profile),
       profile: profile,
       sessionTokenCap: app.agentSessionTokenCap,
-      systemPrompt: buildAgentSystemPrompt(
-        localeName: app.currentLocale.languageCode == 'zh'
-            ? 'Chinese (简体中文)'
-            : 'English',
-        datasetSummary: summary,
-        captionExtension: app.captionExtension,
-        captionTypesSummary: multiType || specialFormats
-            ? [
-                for (final t in app.enabledCaptionTypes)
-                  '${t.label} (${t.extension}'
-                      '${switch (t.format) {
-                        CaptionFormat.tags => '',
-                        CaptionFormat.animaTag => ', anima tag format: comma-separated tags, then a '
-                            'period, then one natural-language sentence '
-                            '("1girl, smile. A girl smiles.") — the '
-                            'sentence is never a tag and always last',
-                        CaptionFormat.json => ', json format',
-                        CaptionFormat.prose => ', natural-language prose',
-                      }})'
-                      '${t.extension == app.captionExtension ? ', active' : ''}',
-              ].join('; ')
-            : null,
-        jsonToolsEnabled: jsonTypes,
-        visionEnabled: profile.supportsVision,
+      systemPrompt: buildAgentSessionSystemPrompt(
+        app: app,
+        dataset: dataset,
+        profile: profile,
         imagePreprocessEnabled: imageOperations != null,
-        libraryToolsEnabled: app.isAgentToolPackEnabled(
-          AgentToolPack.tagLibrary,
-        ),
-        translationToolsEnabled: app.isAgentToolPackEnabled(
-          AgentToolPack.tagTranslation,
-        ),
       ),
       captureExecutionGuard: () {
         final generation = dataset.generation;

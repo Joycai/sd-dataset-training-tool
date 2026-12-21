@@ -25,8 +25,7 @@ import '../models/operation_context.dart';
 import '../state/tag_ops.dart';
 import '../utils/tag_text.dart';
 import 'agent_tools.dart';
-import 'caption_variant_tools.dart';
-import 'dataset_tools.dart';
+import 'dataset_tool_helpers.dart';
 
 /// How many key paths one inspect call reports. A caption document with more
 /// distinct keys than this is not a caption schema any more.
@@ -43,6 +42,7 @@ List<AgentTool> buildJsonCaptionTools(DatasetToolsDeps deps, TagOps tagOps) => [
   _inspectTool(deps),
   AgentTool(
     isWrite: true,
+    writeGuard: const WriteGuard.captions(extensionArgs: ['extension']),
     spec: _restructureSpec,
     handler: guardBusyExclusive(
       tagOps,
@@ -51,6 +51,7 @@ List<AgentTool> buildJsonCaptionTools(DatasetToolsDeps deps, TagOps tagOps) => [
   ),
   AgentTool(
     isWrite: true,
+    writeGuard: const WriteGuard.captions(extensionArgs: ['extension']),
     spec: _editSpec,
     handler: guardBusyExclusive(tagOps, (args) => _edit(deps, tagOps, args)),
   ),

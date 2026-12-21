@@ -59,12 +59,35 @@ enum WriteGuardScope {
   captions,
 }
 
+/// What state write approval must snapshot before and after the user approves
+/// a write tool call.
+class WriteGuard {
+  const WriteGuard.none()
+    : scope = WriteGuardScope.none,
+      singleImageArg = null,
+      extensionArgs = const [],
+      allTypes = false;
+
+  const WriteGuard.captions({
+    this.singleImageArg,
+    this.extensionArgs = const [],
+    this.allTypes = false,
+  }) : scope = WriteGuardScope.captions;
+
+  final WriteGuardScope scope;
+  final String? singleImageArg;
+  final List<String> extensionArgs;
+  final bool allTypes;
+
+  bool get checksCaptions => scope == WriteGuardScope.captions;
+}
+
 class AgentTool {
   const AgentTool({
     required this.spec,
     required this.handler,
     this.isWrite = false,
-    this.writeGuard = WriteGuardScope.captions,
+    this.writeGuard = const WriteGuard.captions(),
     this.confirmWhen,
   });
 
@@ -76,7 +99,7 @@ class AgentTool {
   final bool isWrite;
 
   /// What approval confirmation checks for drift while waiting on the user.
-  final WriteGuardScope writeGuard;
+  final WriteGuard writeGuard;
 
   /// For a tool where only *some* calls destroy something: given the decoded
   /// arguments, whether this particular call needs the user's confirmation.
