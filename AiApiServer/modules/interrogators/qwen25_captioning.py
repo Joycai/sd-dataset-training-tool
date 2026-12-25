@@ -41,6 +41,7 @@ class Qwen25CaptionCaptioning:
                                                                             local_files_only=skip_online,
                                                                             device_map="auto")  # .to(devices.device)
 
+            self.model.eval()
             self.processor = AutoProcessor.from_pretrained(self.MODEL_REPO,
                                                            trust_remote_code=True,
                                                            cache_dir=paths.setting_model_path,
@@ -115,7 +116,8 @@ class Qwen25CaptionCaptioning:
         inputs = inputs.to(devices.device)
 
         # Inference: Generation of the output
-        generated_ids = self.model.generate(**inputs, max_new_tokens=128)
+        with torch.inference_mode():
+            generated_ids = self.model.generate(**inputs, max_new_tokens=128)
         generated_ids_trimmed = [
             out_ids[len(in_ids):] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
         ]

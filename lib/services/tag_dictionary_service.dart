@@ -115,8 +115,8 @@ class TagDictionaryService extends ChangeNotifier {
       final file = await _fullFile();
       if (await file.exists()) {
         _fullOnDisk = true;
-        await _loadFrom(
-          await file.readAsString(),
+        await _loadFromBytes(
+          await file.readAsBytes(),
           _CsvFormat.tagcomplete,
           TagDictionarySource.full,
         );
@@ -173,11 +173,48 @@ class TagDictionaryService extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadFromBytes(
+    Uint8List bytes,
+    _CsvFormat format,
+    TagDictionarySource source,
+  ) async {
+    _busy = true;
+    notifyListeners();
+    try {
+      _index = await compute(
+        _buildIndexFromBytes,
+        _ByteParseRequest(bytes, format),
+      );
+      _localIndex = null;
+      _source = source;
+      _lastError = null;
+    } catch (e) {
+      _lastError = e.toString();
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  static const Duration connectTimeout = Duration(seconds: 25);
+  static const Duration chunkTimeout = Duration(seconds: 45);
+
+  http.Client? _activeClient;
+  bool _cancelled = false;
+
+  /// Cancels an in-flight dictionary download, if any.
+  void cancelDownload() {
+    _cancelled = true;
+    _activeClient?.close();
+    _activeClient = null;
+  }
+
   /// Downloads the full dictionary and switches to it. Throws on failure;
   /// the previously loaded dictionary stays active in that case.
   Future<void> downloadFullDictionary() async {
     if (_busy) return;
     _busy = true;
+    _cancelled = false;
     _progress = null;
     _lastError = null;
     notifyListeners();
@@ -189,22 +226,31 @@ class TagDictionaryService extends ChangeNotifier {
     final temp = File('${target.path}.part');
     try {
       Object? lastError;
-      var body = '';
+      Uint8List? bodyBytes;
       for (final url in fullDictionaryUrls) {
+        if (_cancelled) {
+          throw StateError('Download cancelled');
+        }
         try {
-          body = await _download(url, temp);
+          bodyBytes = await _download(url, temp);
           lastError = null;
           break;
         } catch (e) {
+          if (_cancelled) rethrow;
           lastError = e;
         }
       }
       if (lastError != null) throw lastError;
+      if (_cancelled) throw StateError('Download cancelled');
 
       await temp.rename(target.path);
       _fullOnDisk = true;
-      _busy = false; // _loadFrom drives the flag from here on
-      await _loadFrom(body, _CsvFormat.tagcomplete, TagDictionarySource.full);
+      _busy = false; // _loadFromBytes drives the flag from here on
+      await _loadFromBytes(
+        bodyBytes!,
+        _CsvFormat.tagcomplete,
+        TagDictionarySource.full,
+      );
     } catch (e) {
       _lastError = e.toString();
       _busy = false;
@@ -230,22 +276,25 @@ class TagDictionaryService extends ChangeNotifier {
     await loadBundled();
   }
 
-  Future<String> _download(String url, File target) async {
+  Future<Uint8List> _download(String url, File target) async {
     final client = _clientFactory();
+    _activeClient = client;
     try {
-      final response = await client.send(http.Request('GET', Uri.parse(url)));
+      final response = await client
+          .send(http.Request('GET', Uri.parse(url)))
+          .timeout(connectTimeout);
       if (response.statusCode != 200) {
         throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
       }
       final total = response.contentLength ?? 0;
       var received = 0;
       var lastNotified = 0;
-      final chunks = <List<int>>[];
+      final builder = BytesBuilder(copy: false);
       final sink = target.openWrite();
       try {
-        await for (final chunk in response.stream) {
+        await for (final chunk in response.stream.timeout(chunkTimeout)) {
           sink.add(chunk);
-          chunks.add(chunk);
+          builder.add(chunk);
           received += chunk.length;
           if (total > 0) _progress = (received / total).clamp(0.0, 1.0);
           // Every 256 KB, matching the font downloader: per-chunk notifies
@@ -259,12 +308,9 @@ class TagDictionaryService extends ChangeNotifier {
         await sink.close();
       }
       notifyListeners();
-      // Decoded here rather than re-read from disk: the bytes are already in
-      // memory and the caller parses them immediately.
-      return const Utf8Decoder(
-        allowMalformed: true,
-      ).convert(chunks.expand((c) => c).toList());
+      return builder.takeBytes();
     } finally {
+      if (identical(_activeClient, client)) _activeClient = null;
       client.close();
     }
   }
@@ -656,6 +702,19 @@ class _TagIndex {
   static final Uint32List _empty = Uint32List(0);
 
   Uint32List bucket(String firstChar) => buckets[firstChar] ?? _empty;
+}
+
+class _ByteParseRequest {
+  const _ByteParseRequest(this.bytes, this.format);
+
+  final Uint8List bytes;
+  final _CsvFormat format;
+}
+
+/// Isolate entry point: raw UTF-8 bytes in, ready-to-query index out.
+_TagIndex _buildIndexFromBytes(_ByteParseRequest request) {
+  final csv = const Utf8Decoder(allowMalformed: true).convert(request.bytes);
+  return _buildIndex(_ParseRequest(csv, request.format));
 }
 
 /// Isolate entry point: CSV text in, ready-to-query index out.

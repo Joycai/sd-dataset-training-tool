@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -81,6 +82,13 @@ class AiTaggerService {
     String path,
     Object body,
     Duration timeout,
+  ) => _postJson(baseUrl, path, jsonEncode(body), timeout);
+
+  Future<http.Response> _postJson(
+    String baseUrl,
+    String path,
+    String encodedBody,
+    Duration timeout,
   ) async {
     try {
       OperationContext.check();
@@ -91,7 +99,7 @@ class AiTaggerService {
               abortTrigger: OperationContext.current?.cancelSignal,
             )
             ..headers['Content-Type'] = 'application/json'
-            ..body = jsonEncode(body);
+            ..body = encodedBody;
       return await _client
           .send(request)
           .then(http.Response.fromStream)
@@ -210,18 +218,21 @@ class AiTaggerService {
     if (models.isEmpty) {
       throw AiTaggerException('No model specified for interrogation.');
     }
-    final body = <String, dynamic>{
-      'DataObject': base64Encode(bytes),
-      'DataType': AiDataType.imageByteArray.value,
-      'SkipInternetRequests': skipInternetRequests,
-      'SerializeVramUsage': serializeVramUsage,
-      'FileName': fileName,
-      'Models': models.map((m) => m.toJson()).toList(),
-    };
-    final resp = await _post(
+    final args = (
+      bytes: bytes,
+      dataType: AiDataType.imageByteArray.value,
+      skipInternetRequests: skipInternetRequests,
+      serializeVramUsage: serializeVramUsage,
+      fileName: fileName,
+      models: models.map((m) => m.toJson()).toList(),
+    );
+    final encodedBody = bytes.length >= 65536
+        ? await Isolate.run(() => _encodeInterrogatePayload(args))
+        : _encodeInterrogatePayload(args);
+    final resp = await _postJson(
       baseUrl,
       '/interrogateimage',
-      body,
+      encodedBody,
       requestTimeout,
     );
     final result = AiInterrogateResponse.fromJson(_decodeObject(resp));
@@ -287,4 +298,25 @@ class AiTaggerService {
 
   /// Release the underlying HTTP client. Call from the owner's dispose().
   void dispose() => _client.close();
+}
+
+String _encodeInterrogatePayload(
+  ({
+    Uint8List bytes,
+    int dataType,
+    bool skipInternetRequests,
+    bool serializeVramUsage,
+    String fileName,
+    List<Map<String, dynamic>> models,
+  })
+  args,
+) {
+  return jsonEncode(<String, dynamic>{
+    'DataObject': base64Encode(args.bytes),
+    'DataType': args.dataType,
+    'SkipInternetRequests': args.skipInternetRequests,
+    'SerializeVramUsage': args.serializeVramUsage,
+    'FileName': args.fileName,
+    'Models': args.models,
+  });
 }

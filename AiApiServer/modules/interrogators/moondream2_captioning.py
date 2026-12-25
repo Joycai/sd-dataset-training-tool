@@ -2,6 +2,7 @@
 import json
 import os
 
+import torch
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForCausalLM, AutoTokenizer
 from ..pyvips_dll_handler import handle_pyvips_dll_error
@@ -34,6 +35,7 @@ class Moondream2Captioning:
                                                               cache_dir=paths.setting_model_path,
                                                               local_files_only=skip_online
                                                               ).to(devices.device)
+            self.model.eval()
             # self.model = AutoModelForCausalLM.from_pretrained(self.MODEL_REPO,
             #                                                   revision=self.MODEL_REVISION,
             #                                                   torch_dtype=devices.get_torch_dtype(),
@@ -53,28 +55,29 @@ class Moondream2Captioning:
         if data_type != ObjectDataType.IMAGE_BYTE_ARRAY:
             raise Exception('Model supported only image format.')
         image = utilities.byte_array_to_image(data_obj)
-        enc_image = self.model.encode_image(image)
-        if self.cmd == 'Short_caption':
-            result = self.model.caption(enc_image, length="short")["caption"]
-            if self.split:
-                return [x.strip() for x in result.split(',')]
+        with torch.inference_mode():
+            enc_image = self.model.encode_image(image)
+            if self.cmd == 'Short_caption':
+                result = self.model.caption(enc_image, length="short")["caption"]
+                if self.split:
+                    return [x.strip() for x in result.split(',')]
+                else:
+                    return [result]
+            elif self.cmd == 'Normal_caption':
+                result = self.model.caption(enc_image, length="normal")["caption"]
+                if self.split:
+                    return [x.strip() for x in result.split(',')]
+                else:
+                    return [result]
+            elif self.cmd == 'Visual_query':
+                result = self.model.query(enc_image, self.prompt)["answer"]
+                if self.split:
+                    return [x.strip() for x in result.split(',')]
+                else:
+                    return [result]
+            elif self.cmd == 'Object_detection':
+                return [json.dumps(self.model.detect(enc_image, self.prompt)["objects"])]
+            elif self.cmd == 'Pointing':
+                return [json.dumps(self.model.point(enc_image, self.prompt)["points"])]
             else:
-                return [result]
-        elif self.cmd == 'Normal_caption':
-            result = self.model.caption(enc_image, length="normal")["caption"]
-            if self.split:
-                return [x.strip() for x in result.split(',')]
-            else:
-                return [result]
-        elif self.cmd == 'Visual_query':
-            result = self.model.query(enc_image, self.prompt)["answer"]
-            if self.split:
-                return [x.strip() for x in result.split(',')]
-            else:
-                return [result]
-        elif self.cmd == 'Object_detection':
-            return [json.dumps(self.model.detect(enc_image, self.prompt)["objects"])]
-        elif self.cmd == 'Pointing':
-            return [json.dumps(self.model.point(enc_image, self.prompt)["points"])]
-        else:
-            return None
+                return None

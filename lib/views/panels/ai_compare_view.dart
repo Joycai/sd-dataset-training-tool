@@ -413,11 +413,9 @@ class _AiCompareViewState extends State<AiCompareView> {
                 child: TextButton(
                   onPressed: diff.newSuggestions.isEmpty
                       ? null
-                      : () {
-                          for (final p in diff.newSuggestions) {
-                            session.applyTag(p.tag);
-                          }
-                        },
+                      : () => session.applyTags(
+                          diff.newSuggestions.map((p) => p.tag),
+                        ),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     textStyle: const TextStyle(fontSize: AppText.secondary),

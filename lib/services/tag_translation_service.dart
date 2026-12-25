@@ -94,8 +94,23 @@ class TagTranslationService extends ChangeNotifier {
       _byTag.values.where((e) => e.source == source).length;
 
   Future<File> _file(String languageCode) async {
+    if (!isValidTranslationLanguageCode(languageCode)) {
+      throw ArgumentError.value(
+        languageCode,
+        'languageCode',
+        'Invalid language code',
+      );
+    }
     final dir = await _storageDirectory();
-    return File(p.join(dir.path, '$languageCode.json'));
+    final file = File(p.join(dir.path, '$languageCode.json'));
+    if (!p.isWithin(dir.path, file.path)) {
+      throw ArgumentError.value(
+        languageCode,
+        'languageCode',
+        'Invalid language code',
+      );
+    }
+    return file;
   }
 
   /// Loads the glossary for [languageCode], replacing whatever was loaded.
@@ -107,6 +122,13 @@ class TagTranslationService extends ChangeNotifier {
   /// from a newer [schemaVersion] is reported the same way but also freezes
   /// writes, so this build cannot overwrite what it could not read.
   Future<void> load(String languageCode) async {
+    if (!isValidTranslationLanguageCode(languageCode)) {
+      throw ArgumentError.value(
+        languageCode,
+        'languageCode',
+        'Invalid language code',
+      );
+    }
     _languageCode = languageCode;
     _byTag.clear();
     _byKey.clear();
@@ -352,6 +374,13 @@ class TagTranslationService extends ChangeNotifier {
   /// Returns empty for a language with no file. Throws [FormatException] on a
   /// file this build cannot read, so a backup never silently omits it.
   Future<List<TagTranslation>> entriesFor(String languageCode) async {
+    if (!isValidTranslationLanguageCode(languageCode)) {
+      throw ArgumentError.value(
+        languageCode,
+        'languageCode',
+        'Invalid language code',
+      );
+    }
     if (languageCode == _languageCode) return entries;
     final file = await _file(languageCode);
     if (!await file.exists()) return const [];
@@ -368,6 +397,13 @@ class TagTranslationService extends ChangeNotifier {
     Iterable<TagTranslation> items, {
     bool overwrite = true,
   }) async {
+    if (!isValidTranslationLanguageCode(languageCode)) {
+      throw ArgumentError.value(
+        languageCode,
+        'languageCode',
+        'Invalid language code',
+      );
+    }
     if (languageCode == _languageCode) {
       return upsertAll(items, overwrite: overwrite);
     }

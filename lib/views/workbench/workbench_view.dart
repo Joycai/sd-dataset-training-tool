@@ -328,6 +328,8 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     // survive into the new one if both happen to have a folder by that name.
     _dataset.setSubdirectory(null);
     _tagOps.clearHistory();
+    _aiTagger.clearResults();
+    _imageOperations.clearPlans();
     _agentChat.resetSession(datasetSwitched: true);
     await context.read<AppState>().setBrowsingDirectory(directory);
     await _scan(directory);

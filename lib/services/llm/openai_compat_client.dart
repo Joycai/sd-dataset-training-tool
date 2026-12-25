@@ -236,7 +236,10 @@ class OpenAiCompatClient implements LlmClient, LlmEndpointInspector {
 
   Future<String> _readBody(http.StreamedResponse resp) async {
     try {
-      return utf8.decode(await resp.stream.toBytes(), allowMalformed: true);
+      return utf8.decode(
+        await resp.stream.toBytes().timeout(connectTimeout),
+        allowMalformed: true,
+      );
     } catch (_) {
       return '';
     }

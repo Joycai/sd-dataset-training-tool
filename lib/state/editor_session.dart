@@ -53,6 +53,7 @@ class EditorSession extends ChangeNotifier {
   bool _suppressTextEvents = false;
   String _lastText = '';
   int _loadGeneration = 0;
+  int _editVersion = 0;
 
   /// Notified after every successful save with the caption's on-disk text,
   /// so the dataset can update status dots and its tag index without
@@ -122,6 +123,7 @@ class EditorSession extends ChangeNotifier {
 
     _format = format;
     final generation = ++_loadGeneration;
+    _editVersion++;
     final captionPath = captionPathOf(imageFile.path, captionExtension);
 
     String content = '';
@@ -153,6 +155,7 @@ class EditorSession extends ChangeNotifier {
   Future<void> unload() async {
     await flush();
     _loadGeneration++;
+    _editVersion++;
     _image = null;
     _captionPath = '';
     _imageWidth = null;
@@ -217,6 +220,17 @@ class EditorSession extends ChangeNotifier {
   void applyTag(String tag) {
     if (hasTag(tag)) return;
     _insertTags([tag]);
+  }
+
+  /// Adds all non-duplicate [tags] in a single pass and notifies listeners once.
+  void applyTags(Iterable<String> tags) {
+    if (!tagsEditable) return;
+    final seen = <String>{...(_tagSet ??= _tagList.toSet())};
+    final added = <String>[];
+    for (final tag in tags) {
+      if (seen.add(tag)) added.add(tag);
+    }
+    if (added.isNotEmpty) _insertTags(added);
   }
 
   /// Whether tag-level edits apply to this caption. JSON captions are
@@ -336,12 +350,28 @@ class EditorSession extends ChangeNotifier {
 
   Future<void>? _pendingSave;
 
-  Future<void> save() {
-    final existing = _pendingSave;
-    if (existing != null) return existing;
+  Future<void> save() async {
+    while (_pendingSave != null) {
+      await _pendingSave;
+      if (_saveState != SaveState.dirty ||
+          _image == null ||
+          _captionPath.isEmpty) {
+        return;
+      }
+    }
+    if (_saveState == SaveState.error && _image == null) return;
     final pending = _save();
     _pendingSave = pending;
-    return pending.whenComplete(() => _pendingSave = null);
+    try {
+      await pending;
+    } finally {
+      if (identical(_pendingSave, pending)) _pendingSave = null;
+    }
+    if (_saveState == SaveState.dirty &&
+        _image != null &&
+        _captionPath.isNotEmpty) {
+      await save();
+    }
   }
 
   Future<void> _save() async {
@@ -349,11 +379,19 @@ class EditorSession extends ChangeNotifier {
     _autoSaveTimer?.cancel();
     final path = _captionPath;
     final text = captionController.text;
+    final version = _editVersion;
     _saveState = SaveState.saving;
     notifyListeners();
     try {
       await _store.writeCaption(path, text);
       if (path != _captionPath) return; // switched image mid-write
+      if (_editVersion != version) {
+        // Newer edits arrived while this write was in flight; keep dirty so
+        // flush()/save() persists them instead of dropping them.
+        _saveState = SaveState.dirty;
+        notifyListeners();
+        return;
+      }
       _saveState = SaveState.saved;
       _lastSavedAt = DateTime.now();
       _lastError = null;
@@ -369,9 +407,13 @@ class EditorSession extends ChangeNotifier {
   /// Writes pending changes immediately (used before switching images and on
   /// window-level shortcuts).
   Future<void> flush() async {
-    await _pendingSave;
-    if (_saveState == SaveState.dirty) {
-      await save();
+    while (_pendingSave != null || _saveState == SaveState.dirty) {
+      if (_pendingSave != null) {
+        await _pendingSave;
+      } else if (_saveState == SaveState.dirty) {
+        await save();
+      }
+      if (_saveState == SaveState.error) break;
     }
   }
 
@@ -384,6 +426,7 @@ class EditorSession extends ChangeNotifier {
     final text = captionController.text;
     if (text == _lastText) return;
     _lastText = text;
+    _editVersion++;
     _tags = _parseTags(text);
     // A raw text edit needs no anchor bookkeeping: the anchor is a name and
     // simply deactivates while absent from the parsed list.
@@ -402,6 +445,7 @@ class EditorSession extends ChangeNotifier {
     // file will hold — otherwise a tail dragged mid-list keeps rendering
     // there while the caption on disk reads differently.
     if (_format == CaptionFormat.animaTag) _tags = _parseTags(text);
+    _editVersion++;
     _setText(text);
     _saveState = SaveState.dirty;
     _autoSaveTimer?.cancel();

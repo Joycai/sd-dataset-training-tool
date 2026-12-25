@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dataset_training_tool/models/data_bundle.dart';
@@ -440,6 +441,23 @@ void main() {
 
       expect(target.llmProviders, hasLength(2));
       expect(target.activeLlmProfile?.model, 'qwen3');
+    });
+
+    test('bundle decoding drops traversal translation keys', () {
+      final bundle = DataBundle.decode(
+        jsonEncode({
+          'schema': DataBundle.schemaVersion,
+          'app': DataBundle.appId,
+          'tagLibrary': {
+            'translations': {
+              'zh': {'long_hair': '长发'},
+              '../../evil': {'long_hair': 'bad'},
+              '../custom_tags': {'long_hair': 'bad'},
+            },
+          },
+        }),
+      );
+      expect(bundle.tagLibrary!.translations.keys, ['zh']);
     });
   });
 }

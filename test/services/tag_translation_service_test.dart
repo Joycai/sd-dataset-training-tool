@@ -248,4 +248,46 @@ void main() {
       },
     );
   });
+
+  group('language code validation', () {
+    test('rejects path traversal and absolute language codes', () async {
+      final glossary = service();
+      for (final bad in [
+        '../../evil',
+        '../custom_tags',
+        r'..\..\evil',
+        '/etc/passwd',
+        r'C:\Windows\System32\x',
+        '',
+        'zh cn',
+      ]) {
+        await expectLater(
+          () => glossary.upsertAllFor(bad, const [
+            TagTranslation(tag: '1girl', text: '女孩'),
+          ]),
+          throwsA(isA<ArgumentError>()),
+        );
+      }
+      expect(glossaryFile('custom_tags').existsSync(), isFalse);
+      expect(glossaryFile('evil').existsSync(), isFalse);
+    });
+
+    test(
+      'load rejects invalid language code without wiping active glossary',
+      () async {
+        final glossary = service();
+        await glossary.load('zh');
+        await glossary.upsert(
+          const TagTranslation(tag: 'long_hair', text: '长发'),
+        );
+
+        await expectLater(
+          () => glossary.load('../../evil'),
+          throwsA(isA<ArgumentError>()),
+        );
+        expect(glossary.languageCode, 'zh');
+        expect(glossary.glossFor('long_hair'), '长发');
+      },
+    );
+  });
 }

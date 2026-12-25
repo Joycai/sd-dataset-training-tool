@@ -5,6 +5,7 @@ import 'package:dataset_training_tool/services/tag_dictionary_service.dart';
 import 'package:dataset_training_tool/utils/external_links.dart';
 import 'package:dataset_training_tool/utils/tag_text.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 /// WD label layout: `tag_id,name,category,count`, with a header row and the
 /// four rating pseudo-tags the model emits alongside real tags.
@@ -439,4 +440,45 @@ void main() {
       expect(danbooruTagName(r'smile \(expression\)'), 'smile_(expression)');
     });
   });
+
+  test('cancelDownload stops immediately without mirror failover', () async {
+    final temp = await Directory.systemTemp.createTemp('tag_dict_cancel_');
+    final requested = <Uri>[];
+    late TagDictionaryService dictionary;
+    dictionary = TagDictionaryService(
+      storageDirectory: () async => temp,
+      clientFactory: () => _CancellingClient((url) {
+        requested.add(url);
+        dictionary.cancelDownload();
+      }),
+    );
+    try {
+      await expectLater(
+        dictionary.downloadFullDictionary(),
+        throwsA(isA<Object>()),
+      );
+      expect(requested, hasLength(1));
+      expect(dictionary.busy, isFalse);
+    } finally {
+      if (await temp.exists()) await temp.delete(recursive: true);
+    }
+  });
+}
+
+class _CancellingClient extends http.BaseClient {
+  _CancellingClient(this.onSend);
+  final void Function(Uri url) onSend;
+  bool _closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    onSend(request.url);
+    if (_closed) throw http.ClientException('cancelled', request.url);
+    throw http.ClientException('unexpected open', request.url);
+  }
+
+  @override
+  void close() {
+    _closed = true;
+  }
 }

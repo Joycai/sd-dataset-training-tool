@@ -12,6 +12,7 @@ import io
 from PIL import Image
 from concurrent import futures
 from modules import settings
+from modules import cmd_args
 
 from modules.translators.seed_x_translator import LANGUAGES
 
@@ -29,11 +30,41 @@ from modules.server_dataclasses import *
 INTERROGATOR_LOCK = threading.Lock()
 
 ACTIVE_INTERROGATOR = None
-ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = False
+ALLOW_VIDEO_DIR = None
 
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 128 * 1024 * 1024
 api = Api(app)
 app.logger.setLevel(logging.ERROR)
+
+
+def _validate_video_path(raw_bytes: bytes) -> str:
+    if not ALLOW_VIDEO_DIR:
+        raise ValueError("VIDEO_PATH requests are disabled; start the server with --allow-video-dir.")
+    allowed_dir = pathlib.Path(ALLOW_VIDEO_DIR).resolve()
+    raw_path = raw_bytes.decode("utf-8")
+    resolved = pathlib.Path(raw_path).resolve()
+    if not resolved.is_relative_to(allowed_dir) or not resolved.is_file():
+        raise ValueError("VIDEO_PATH must refer to an existing file inside --allow-video-dir.")
+    return str(resolved)
+
+
+def _unload_all_models_locked():
+    global ACTIVE_INTERROGATOR
+    with INTERROGATOR_LOCK:
+        for model_map in (models.INTERROGATOR_MAP, models.EDITOR_MAP, models.TRANSLATOR_MAP):
+            for model_inst in model_map.values():
+                for _ in range(3):
+                    try:
+                        model_inst.stop()
+                        break
+                    except Exception:
+                        pass
+        ACTIVE_INTERROGATOR = None
+
+
+def _is_oom_error(exc: Exception) -> bool:
+    return "out of memory" in str(exc).lower()
 
 
 def unload_other_models(active_name):
@@ -51,17 +82,16 @@ def unload_other_models(active_name):
                 model_inst.stop()
 
 
-def interrogate_image(network_name, data_object, data_type, net_params, skip_online):
+def interrogate_image(network_name, data_object, data_type, net_params, skip_online, serialize_vram=False):
     global ACTIVE_INTERROGATOR
-    global ONE_INTERROGATOR_IN_VRAM_AT_A_TIME
 
     with INTERROGATOR_LOCK:
-        if ONE_INTERROGATOR_IN_VRAM_AT_A_TIME and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
+        if serialize_vram and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
             print("Unloading interrogator %s" % (ACTIVE_INTERROGATOR,))
 
             unload_other_models(network_name)
 
-        if ONE_INTERROGATOR_IN_VRAM_AT_A_TIME and ACTIVE_INTERROGATOR != network_name:
+        if serialize_vram and ACTIVE_INTERROGATOR != network_name:
             print("Need to load network", network_name)
 
         ACTIVE_INTERROGATOR = network_name
@@ -73,17 +103,16 @@ def interrogate_image(network_name, data_object, data_type, net_params, skip_onl
         return tags
 
 
-def edit_image(network_name, image_obj, net_params, skip_online):
+def edit_image(network_name, image_obj, net_params, skip_online, serialize_vram=False):
     global ACTIVE_INTERROGATOR
-    global ONE_INTERROGATOR_IN_VRAM_AT_A_TIME
 
     with INTERROGATOR_LOCK:
-        if ONE_INTERROGATOR_IN_VRAM_AT_A_TIME and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
+        if serialize_vram and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
             print("Unloading editor %s" % (ACTIVE_INTERROGATOR,))
 
             unload_other_models(network_name)
 
-        if ONE_INTERROGATOR_IN_VRAM_AT_A_TIME and ACTIVE_INTERROGATOR != network_name:
+        if serialize_vram and ACTIVE_INTERROGATOR != network_name:
             print("Need to load network", network_name)
 
         ACTIVE_INTERROGATOR = network_name
@@ -95,17 +124,16 @@ def edit_image(network_name, image_obj, net_params, skip_online):
         return res_image
 
 
-def translate_text(network_name, text, from_lang, to_lang, net_params, skip_online):
+def translate_text(network_name, text, from_lang, to_lang, net_params, skip_online, serialize_vram=False):
     global ACTIVE_INTERROGATOR
-    global ONE_INTERROGATOR_IN_VRAM_AT_A_TIME
 
     with INTERROGATOR_LOCK:
-        if ONE_INTERROGATOR_IN_VRAM_AT_A_TIME and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
+        if serialize_vram and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
             print("Unloading editor %s" % (ACTIVE_INTERROGATOR,))
 
             unload_other_models(network_name)
 
-        if ONE_INTERROGATOR_IN_VRAM_AT_A_TIME and ACTIVE_INTERROGATOR != network_name:
+        if serialize_vram and ACTIVE_INTERROGATOR != network_name:
             print("Need to load network", network_name)
 
         ACTIVE_INTERROGATOR = network_name
@@ -303,7 +331,9 @@ def translators_params(model_name):
 
 class GetModelParams(Resource):
     def post(self):
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("Name"), str):
+            return {"error": "Invalid JSON body"}, 400
         model_name = data["Name"]
         tg_params = taggers_params(model_name)
         ed_params = editors_params(model_name)
@@ -320,7 +350,9 @@ class GetModelParams(Resource):
 
 class SetCustomSystemPrompt(Resource):
     def post(self):
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("Prompt"), str):
+            return {"error": "Invalid JSON body"}, 400
         prompt = data["Prompt"]
         settings.current = settings.current._replace(custom_system_prompt=prompt)
         return {}, 200
@@ -328,8 +360,13 @@ class SetCustomSystemPrompt(Resource):
 
 class InterrogateImage(Resource):
     def post(self):
-        data = request.get_json()
-        int_request = InterrogateImageRequest.from_dict(data)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {"error": "Invalid JSON body"}, 400
+        try:
+            int_request = InterrogateImageRequest.from_dict(data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return {"error": f"Invalid request: {exc}"}, 400
         return self.interrogate_image(int_request).to_dict(), 200
 
     def interrogate_image(self, int_request: InterrogateImageRequest):
@@ -354,81 +391,80 @@ class InterrogateImage(Resource):
             print(ret.ErrorMessage)
             return ret
 
-        global ONE_INTERROGATOR_IN_VRAM_AT_A_TIME
-        ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = int_request.SerializeVramUsage
+        data_object = int_request.DataObject
+        if int_request.DataType == ObjectDataType.VIDEO_PATH:
+            try:
+                validated_path = _validate_video_path(int_request.DataObject)
+                data_object = validated_path.encode("utf-8")
+            except (UnicodeDecodeError, ValueError, OSError) as exc:
+                ret.Success = False
+                ret.ErrorMessage = str(exc)
+                return ret
 
-        try:
+        serialize_vram = bool(int_request.SerializeVramUsage)
 
-            # image_bytes = int_request.Image
-
-            # image_obj = Image.open(io.BytesIO(image_bytes))
-
-            for network_conf in int_request.Models:
-                param_dict = create_dict_from_additional_parameters(network_conf.AdditionalParameters)
-                model_inst = models.INTERROGATOR_MAP[network_conf.ModelName]
-                threshold = param_dict.get('threshold', getattr(model_inst, 'threshold', 1.0))
-                tag_ret = interrogate_image(network_conf.ModelName, int_request.DataObject, int_request.DataType,
-                                            param_dict,
-                                            skip_online=int_request.SkipInternetRequests)
-                network_tags = extract_tag_ret(tag_ret, threshold)
-
-                net_resp = InterrogateImageResult()
-                net_resp.ModelName = network_conf.ModelName
-
-                for tag, probability in network_tags.items():
-                    tag_obj = TagEntry(
-                        Tag=tag,
-                        Probability=probability,
+        for attempt in range(2):
+            results = []
+            try:
+                for network_conf in int_request.Models:
+                    param_dict = create_dict_from_additional_parameters(network_conf.AdditionalParameters)
+                    model_inst = models.INTERROGATOR_MAP[network_conf.ModelName]
+                    threshold = param_dict.get('threshold', getattr(model_inst, 'threshold', 1.0))
+                    tag_ret = interrogate_image(
+                        network_conf.ModelName,
+                        data_object,
+                        int_request.DataType,
+                        param_dict,
+                        skip_online=int_request.SkipInternetRequests,
+                        serialize_vram=serialize_vram,
                     )
-                    net_resp.Tags.append(tag_obj)
+                    network_tags = extract_tag_ret(tag_ret, threshold)
 
-                ret.Result.append(net_resp)
+                    net_resp = InterrogateImageResult()
+                    net_resp.ModelName = network_conf.ModelName
 
-        except Exception as e:
-            global ACTIVE_INTERROGATOR
-            if "out of memory" in str(e).lower() and len(
-                    int_request.Models) > 1 and not ONE_INTERROGATOR_IN_VRAM_AT_A_TIME:
-                # If we ran out of VRAM, and are trying to load multiple interrogators at once, retry
-                # without keeping all interrogators in memory.
-                # Yes, this uses globals.
-                print("Ran out of VRAM while trying to perform image interrogation. Retrying without")
-                print("keeping all interrogator networks in VRAM simultaneously.")
-                ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = True
+                    for tag, probability in network_tags.items():
+                        tag_obj = TagEntry(
+                            Tag=tag,
+                            Probability=probability,
+                        )
+                        net_resp.Tags.append(tag_obj)
 
-                # unload all the interrogators.
-                # CUDA is annoying and can still be propagating errors from an earlier OOM
-                # when we get to this point (funky async magic).
-                # Anyways, retry a few times.
-                for int_tmp in models.INTERROGATOR_MAP.values():
-                    for _ in range(3):
-                        try:
-                            int_tmp.stop()
-                        except:
-                            pass
+                    results.append(net_resp)
 
-                ACTIVE_INTERROGATOR = None
+                ret.Result = results
+                ret.Success = True
+                ret.ErrorMessage = "Image successfully processed."
+                print(ret.ErrorMessage)
+                return ret
 
-                return self.interrogate_image(int_request)
+            except Exception as e:
+                if attempt == 0 and _is_oom_error(e) and not serialize_vram:
+                    print("Ran out of VRAM while trying to perform image interrogation. Retrying without")
+                    print("keeping all interrogator networks in VRAM simultaneously.")
+                    _unload_all_models_locked()
+                    serialize_vram = True
+                    continue
 
-            ret.Success = False
-            ret.ErrorMessage = str(e)
-            print("Exception processing item!")
-            print("Exception string: '%s'" % (str(e),))
-            traceback.print_exc()
-            return ret
-
-        ret.Success = True
-        ret.ErrorMessage = "Image successfully processed."
-
-        print(ret.ErrorMessage)
+                ret.Success = False
+                ret.ErrorMessage = str(e)
+                print("Exception processing item!")
+                print("Exception string: '%s'" % (str(e),))
+                traceback.print_exc()
+                return ret
 
         return ret
 
 
 class EditImage(Resource):
     def post(self):
-        data = request.get_json()
-        ed_request = EditImageRequest.from_dict(data)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {"error": "Invalid JSON body"}, 400
+        try:
+            ed_request = EditImageRequest.from_dict(data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return {"error": f"Invalid request: {exc}"}, 400
         return self.edit_image(ed_request).to_dict(), 200
 
     def edit_image(self, int_request: EditImageRequest):
@@ -450,85 +486,90 @@ class EditImage(Resource):
             print(ret.ErrorMessage)
             return ret
 
-        global ONE_INTERROGATOR_IN_VRAM_AT_A_TIME
-        ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = int_request.SerializeVramUsage
+        serialize_vram = bool(int_request.SerializeVramUsage)
 
-        try:
+        for attempt in range(2):
+            img_ret = None
+            converted = None
+            try:
+                image_bytes = int_request.Image
+                param_dict = create_dict_from_additional_parameters(int_request.Model.AdditionalParameters)
+                with Image.open(io.BytesIO(image_bytes)) as image_obj:
+                    img_ret = edit_image(
+                        int_request.Model.ModelName,
+                        image_obj,
+                        param_dict,
+                        skip_online=int_request.SkipInternetRequests,
+                        serialize_vram=serialize_vram,
+                    )
+                    format = img_ret.format
+                    mode = img_ret.mode
+                    if format is None:
+                        file_extension = pathlib.Path(int_request.FileName).suffix.lower()
+                        if file_extension == '.png':
+                            format = 'PNG'
+                        elif file_extension in ('.jpg', '.jpeg'):
+                            format = 'JPEG'
+                        elif file_extension == '.bmp':
+                            format = 'BMP'
+                        elif file_extension == '.webp':
+                            format = 'WEBP'
+                        else:
+                            format = file_extension[1:].upper()
+                    # Removing alpha channel for bmp and jpg formats
+                    if format in ('JPEG', 'BMP') and mode == 'RGBA':
+                        converted = utilities.remove_transparency(img_ret).convert("RGB")
+                        out_img = converted
+                    else:
+                        out_img = img_ret
+                    img_byte_arr = io.BytesIO()
+                    out_img.save(img_byte_arr, format=format)
+                    ret.Image = img_byte_arr.getvalue()
+                    if img_ret is image_obj:
+                        img_ret = None
+                ret.Success = True
+                ret.ErrorMessage = "Image successfully processed."
+                print(ret.ErrorMessage)
+                return ret
 
-            image_bytes = int_request.Image
+            except Exception as e:
+                if attempt == 0 and _is_oom_error(e) and not serialize_vram:
+                    print("Ran out of VRAM while trying to perform image edit. Retrying without")
+                    print("keeping all networks in VRAM simultaneously.")
+                    _unload_all_models_locked()
+                    serialize_vram = True
+                    continue
 
-            image_obj = Image.open(io.BytesIO(image_bytes))
-
-            param_dict = create_dict_from_additional_parameters(int_request.Model.AdditionalParameters)
-            img_ret = edit_image(int_request.Model.ModelName, image_obj, param_dict,
-                                 skip_online=int_request.SkipInternetRequests)
-            format = img_ret.format
-            mode = img_ret.mode
-            if format is None:
-                file_extension = pathlib.Path(int_request.FileName).suffix.lower()
-                if file_extension == '.png':
-                    format = 'PNG'
-                elif file_extension in ('.jpg', '.jpeg'):
-                    format = 'JPEG'
-                elif file_extension == '.bmp':
-                    format = 'BMP'
-                elif file_extension == '.webp':
-                    format = 'WEBP'
-                else:
-                    format = file_extension[1:].upper()
-            # Removing alpha channel for bmp and jpg formats
-            if format in ('JPEG', 'BMP') and mode == 'RGBA':
-                img_ret = utilities.remove_transparency(img_ret).convert("RGB")
-            img_byte_arr = io.BytesIO()
-            img_ret.save(img_byte_arr, format=format)
-            img_byte_arr = img_byte_arr.getvalue()
-            ret.Image = img_byte_arr
-            img_ret.close()
-
-        except Exception as e:
-            global ACTIVE_INTERROGATOR
-            if "out of memory" in str(e).lower() and not ONE_INTERROGATOR_IN_VRAM_AT_A_TIME:
-                # If we ran out of VRAM, and are trying to load multiple interrogators at once, retry
-                # without keeping all interrogators in memory.
-                # Yes, this uses globals.
-                print("Ran out of VRAM while trying to perform image interrogation. Retrying without")
-                print("keeping all interrogator networks in VRAM simultaneously.")
-                ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = True
-
-                # unload all the interrogators.
-                # CUDA is annoying and can still be propagating errors from an earlier OOM
-                # when we get to this point (funky async magic).
-                # Anyways, retry a few times.
-                for int_tmp in models.EDITOR_MAP.values():
-                    for _ in range(3):
-                        try:
-                            int_tmp.stop()
-                        except:
-                            pass
-
-                ACTIVE_INTERROGATOR = None
-
-                return self.edit_image(int_request)
-
-            ret.Success = False
-            ret.ErrorMessage = str(e)
-            print("Exception processing item!")
-            print("Exception string: '%s'" % (str(e),))
-            traceback.print_exc()
-            return ret
-
-        ret.Success = True
-        ret.ErrorMessage = "Image successfully processed."
-
-        print(ret.ErrorMessage)
+                ret.Success = False
+                ret.ErrorMessage = str(e)
+                print("Exception processing item!")
+                print("Exception string: '%s'" % (str(e),))
+                traceback.print_exc()
+                return ret
+            finally:
+                if converted is not None:
+                    try:
+                        converted.close()
+                    except Exception:
+                        pass
+                if img_ret is not None:
+                    try:
+                        img_ret.close()
+                    except Exception:
+                        pass
 
         return ret
 
 
 class TranslateText(Resource):
     def post(self):
-        data = request.get_json()
-        tr_request = TranslateRequest.from_dict(data)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {"error": "Invalid JSON body"}, 400
+        try:
+            tr_request = TranslateRequest.from_dict(data)
+        except (KeyError, TypeError, ValueError) as exc:
+            return {"error": f"Invalid request: {exc}"}, 400
         return self.translate_text(tr_request).to_dict(), 200
 
     def translate_text(self, tr_request: TranslateRequest):
@@ -551,56 +592,41 @@ class TranslateText(Resource):
             print(ret.ErrorMessage)
             return ret
 
-        global ONE_INTERROGATOR_IN_VRAM_AT_A_TIME
-        ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = tr_request.SerializeVramUsage
+        serialize_vram = bool(tr_request.SerializeVramUsage)
 
-        try:
-            param_dict = create_dict_from_additional_parameters(tr_request.Model.AdditionalParameters)
-            translated_text = translate_text(tr_request.Model.ModelName,
-                                             tr_request.Text,
-                                             tr_request.FromLang,
-                                             tr_request.ToLang,
-                                             param_dict,
-                                             skip_online=tr_request.SkipInternetRequests)
-            ret.TranslatedText = translated_text
+        for attempt in range(2):
+            try:
+                param_dict = create_dict_from_additional_parameters(tr_request.Model.AdditionalParameters)
+                translated_text = translate_text(
+                    tr_request.Model.ModelName,
+                    tr_request.Text,
+                    tr_request.FromLang,
+                    tr_request.ToLang,
+                    param_dict,
+                    skip_online=tr_request.SkipInternetRequests,
+                    serialize_vram=serialize_vram,
+                )
+                ret.TranslatedText = translated_text
+                ret.Success = True
+                ret.ErrorMessage = "Text successfully translated."
+                print(ret.ErrorMessage)
+                print(ret.TranslatedText)
+                return ret
 
-        except Exception as e:
-            global ACTIVE_INTERROGATOR
-            if "out of memory" in str(e).lower() and not ONE_INTERROGATOR_IN_VRAM_AT_A_TIME:
-                # If we ran out of VRAM, and are trying to load multiple interrogators at once, retry
-                # without keeping all interrogators in memory.
-                # Yes, this uses globals.
-                print("Ran out of VRAM while trying to perform image interrogation. Retrying without")
-                print("keeping all interrogator networks in VRAM simultaneously.")
-                ONE_INTERROGATOR_IN_VRAM_AT_A_TIME = True
+            except Exception as e:
+                if attempt == 0 and _is_oom_error(e) and not serialize_vram:
+                    print("Ran out of VRAM while trying to perform translation. Retrying without")
+                    print("keeping all networks in VRAM simultaneously.")
+                    _unload_all_models_locked()
+                    serialize_vram = True
+                    continue
 
-                # unload all the interrogators.
-                # CUDA is annoying and can still be propagating errors from an earlier OOM
-                # when we get to this point (funky async magic).
-                # Anyways, retry a few times.
-                for int_tmp in models.TRANSLATOR_MAP.values():
-                    for _ in range(3):
-                        try:
-                            int_tmp.stop()
-                        except:
-                            pass
-
-                ACTIVE_INTERROGATOR = None
-
-                return self.translate_text(tr_request)
-
-            ret.Success = False
-            ret.ErrorMessage = str(e)
-            print("Exception processing item!")
-            print("Exception string: '%s'" % (str(e),))
-            traceback.print_exc()
-            return ret
-
-        ret.Success = True
-        ret.ErrorMessage = "Text successfully translated."
-
-        print(ret.ErrorMessage)
-        print(ret.TranslatedText)
+                ret.Success = False
+                ret.ErrorMessage = str(e)
+                print("Exception processing item!")
+                print("Exception string: '%s'" % (str(e),))
+                traceback.print_exc()
+                return ret
 
         return ret
 
@@ -636,5 +662,7 @@ api.add_resource(TranslateText, '/translate')
 api.add_resource(SetCustomSystemPrompt, '/setcustomsystemprompt', '/setcustomsustemprompt')
 
 if __name__ == '__main__':
+    opts = cmd_args.get_args()
+    ALLOW_VIDEO_DIR = opts.allow_video_dir
     models.init()
-    app.run(debug=False, host='0.0.0.0', port=50051)
+    app.run(debug=False, host=opts.host, port=opts.port)

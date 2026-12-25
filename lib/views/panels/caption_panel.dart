@@ -529,6 +529,7 @@ class _CaptionPanelState extends State<CaptionPanel> {
     // tag list, edited through the tag dialog and counted as a tag, which is
     // exactly what the format says it is not.
     final tags = session.captionTags;
+    final appState = context.watch<AppState>();
 
     return Column(
       children: [
@@ -575,10 +576,7 @@ class _CaptionPanelState extends State<CaptionPanel> {
                               child: _TagChip(
                                 label: tag,
                                 sortMode: _sortMode,
-                                groupColor: context
-                                    .watch<AppState>()
-                                    .groupOfTag(tag)
-                                    ?.color,
+                                groupColor: appState.groupOfTag(tag)?.color,
                                 onTap: () => _editTag(session, index),
                                 onDelete: () => session.removeTag(tag),
                                 onContextMenu: (position) =>

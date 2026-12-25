@@ -182,14 +182,15 @@ class ImageOperationStore {
           plan.output,
           target,
           bytes,
-          overwrite: plan.replace && source == target,
+          overwrite: plan.replace && p.equals(source, target),
         );
       }
       // All companion outputs exist before any renamed original is removed.
       if (plan.replace) {
         for (final entry in entries) {
-          if (entry['source'] != entry['target']) {
-            final source = entry['source'] as String;
+          final source = entry['source'] as String;
+          final target = entry['target'] as String;
+          if (!p.equals(source, target)) {
             if (await dataset.fingerprint(source) != entry['before']) {
               throw StateError('Source changed before rename cleanup');
             }
@@ -261,12 +262,12 @@ class ImageOperationStore {
         if (await dataset.assetExists(target)) {
           final hash = await dataset.fingerprint(target);
           if (hash != entry['after'] &&
-              !(source == target && hash == entry['before'])) {
+              !(p.equals(source, target) && hash == entry['before'])) {
             throw StateError('Undo conflict: $target was edited');
           }
         }
         if (replace &&
-            source != target &&
+            !p.equals(source, target) &&
             await dataset.assetExists(source) &&
             await dataset.fingerprint(source) != entry['before']) {
           throw StateError('Undo conflict: $source was edited');
@@ -288,7 +289,7 @@ class ImageOperationStore {
             overwrite: true,
           );
         }
-        if (!replace || source != target) {
+        if (!replace || !p.equals(source, target)) {
           await dataset.deleteAsset(output, target);
         }
       }

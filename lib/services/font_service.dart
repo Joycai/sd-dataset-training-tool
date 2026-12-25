@@ -128,6 +128,7 @@ class FontService extends ChangeNotifier {
     final spec = _specs[choice]!;
     if (_downloading != null) return;
     _downloading = choice;
+    _cancelled = false;
     _progress = null;
     _receivedBytes = 0;
     _totalBytes = 0;
@@ -140,15 +141,20 @@ class FontService extends ChangeNotifier {
       Object? lastError;
       var ok = false;
       for (final url in spec.urls) {
+        if (_cancelled) {
+          throw StateError('Download cancelled');
+        }
         try {
           await _downloadTo(url, zipFile);
           ok = true;
           break;
         } catch (e) {
+          if (_cancelled) rethrow;
           lastError = e;
         }
       }
       if (!ok) throw lastError ?? Exception('download failed');
+      if (_cancelled) throw StateError('Download cancelled');
 
       // 解压放到 isolate 里做——字体包几十 MB，主线程解压会卡死界面。
       final extracted = await compute(_extractFonts, <String>[
@@ -173,10 +179,26 @@ class FontService extends ChangeNotifier {
     }
   }
 
+  static const Duration connectTimeout = Duration(seconds: 25);
+  static const Duration chunkTimeout = Duration(seconds: 45);
+
+  http.Client? _activeClient;
+  bool _cancelled = false;
+
+  /// Cancels an in-flight font download, if any.
+  void cancelDownload() {
+    _cancelled = true;
+    _activeClient?.close();
+    _activeClient = null;
+  }
+
   Future<void> _downloadTo(String url, File target) async {
     final client = http.Client();
+    _activeClient = client;
     try {
-      final response = await client.send(http.Request('GET', Uri.parse(url)));
+      final response = await client
+          .send(http.Request('GET', Uri.parse(url)))
+          .timeout(connectTimeout);
       if (response.statusCode != 200) {
         throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
       }
@@ -185,7 +207,7 @@ class FontService extends ChangeNotifier {
       final sink = target.openWrite();
       var lastNotified = 0; // 每 256 KB 通知一次，避免逐 chunk 重建进度条
       try {
-        await for (final chunk in response.stream) {
+        await for (final chunk in response.stream.timeout(chunkTimeout)) {
           sink.add(chunk);
           _receivedBytes += chunk.length;
           if (_totalBytes > 0) {
@@ -201,6 +223,7 @@ class FontService extends ChangeNotifier {
         await sink.close();
       }
     } finally {
+      if (identical(_activeClient, client)) _activeClient = null;
       client.close();
     }
   }

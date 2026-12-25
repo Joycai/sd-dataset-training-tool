@@ -30,18 +30,22 @@ def handle_pyvips_dll_error(download_dir: str):
             return
 
         zip_filename = os.path.join(download_dir, "pyvips_dll.zip")
+        try:
+            with requests.get(url, stream=True, timeout=(15, 60)) as response:
+                response.raise_for_status()
+                with open(zip_filename, 'wb') as f:
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            f.write(chunk)
 
-        response = requests.get(url, stream=True)
-        response.raise_for_status()
-
-        with open(zip_filename, 'wb') as f:
-            for chunk in response.iter_content(chunk_size=8192):
-                f.write(chunk)
-
-        with zipfile.ZipFile(zip_filename, 'r') as zip_ref:
-            zip_ref.extractall(download_dir)
-
-        os.remove(zip_filename)
+            with zipfile.ZipFile(zip_filename, 'r') as zip_ref:
+                zip_ref.extractall(download_dir)
+        finally:
+            if os.path.exists(zip_filename):
+                try:
+                    os.remove(zip_filename)
+                except OSError:
+                    pass
 
     # Add PATH
     pyvips_bin_dir = os.path.join(pyvips_dll_dir, "bin")

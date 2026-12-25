@@ -183,7 +183,12 @@ class _PreviewPanelState extends State<PreviewPanel> {
     final semantic = context.semantic;
     final scheme = Theme.of(context).colorScheme;
     final dataset = context.watch<DatasetState>();
-    final session = context.watch<EditorSession>();
+    final session = context.read<EditorSession>();
+    final imageFacts = context
+        .select<EditorSession, ({int? width, int? height, int? bytes})>(
+          (s) =>
+              (width: s.imageWidth, height: s.imageHeight, bytes: s.imageBytes),
+        );
     final file = dataset.selectedFile;
 
     if (file != null) {
@@ -207,9 +212,9 @@ class _PreviewPanelState extends State<PreviewPanel> {
     // Generated frame names run long, so only the name gives way. The
     // resolution and size are the half worth keeping for dataset work.
     final facts = [
-      if (session.imageWidth != null)
-        '${session.imageWidth} × ${session.imageHeight}',
-      if (session.imageBytes != null) _formatBytes(session.imageBytes!),
+      if (imageFacts.width != null)
+        '${imageFacts.width} × ${imageFacts.height}',
+      if (imageFacts.bytes != null) _formatBytes(imageFacts.bytes!),
     ].join('  ·  ');
 
     return ColoredBox(

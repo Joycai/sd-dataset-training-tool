@@ -43,6 +43,7 @@ class KeyeCaptionCaptioning:
                                                    attn_implementation="flash_attention_2",
                                                    device_map="auto")  # .to(devices.device)
 
+            self.model.eval()
             self.processor = AutoProcessor.from_pretrained(self.MODEL_REPO,
                                                            trust_remote_code=True,
                                                            cache_dir=paths.setting_model_path,
@@ -118,7 +119,8 @@ class KeyeCaptionCaptioning:
         inputs = inputs.to(devices.device)
 
         # Inference: Generation of the output
-        generated_ids = self.model.generate(**inputs, max_new_tokens=1024)
+        with torch.inference_mode():
+            generated_ids = self.model.generate(**inputs, max_new_tokens=1024)
         generated_ids_trimmed = [
             out_ids[len(in_ids):] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
         ]

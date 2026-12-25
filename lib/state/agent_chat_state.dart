@@ -528,17 +528,36 @@ class AgentChatState extends ChangeNotifier {
       }
 
       final orderedExtensions = extensions.toList()..sort();
-      for (final filePath in targetImages) {
-        for (final ext in orderedExtensions) {
-          final path = captionPathOf(filePath, ext);
-          final text = await dataset.store.readCaption(path);
-          feed(path);
-          if (text == null) {
-            hasher.add(const [0]);
-          } else {
-            hasher.add(const [1]);
-            feed(text);
-          }
+      final captionPaths = <String>[
+        for (final filePath in targetImages)
+          for (final ext in orderedExtensions) captionPathOf(filePath, ext),
+      ];
+      // Read captions with bounded concurrency instead of serial round-trips,
+      // then feed the hasher in deterministic path order.
+      const maxConcurrentReads = 16;
+      final contents = List<String?>.filled(captionPaths.length, null);
+      var nextIndex = 0;
+      Future<void> worker() async {
+        while (true) {
+          final i = nextIndex++;
+          if (i >= captionPaths.length) return;
+          contents[i] = await dataset.store.readCaption(captionPaths[i]);
+        }
+      }
+
+      final workerCount = captionPaths.length < maxConcurrentReads
+          ? captionPaths.length
+          : maxConcurrentReads;
+      await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+      for (var i = 0; i < captionPaths.length; i++) {
+        final path = captionPaths[i];
+        final text = contents[i];
+        feed(path);
+        if (text == null) {
+          hasher.add(const [0]);
+        } else {
+          hasher.add(const [1]);
+          feed(text);
         }
       }
     }
