@@ -21,7 +21,9 @@ class StatusBar extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final semantic = context.semantic;
     final dataset = context.watch<DatasetState>();
-    final session = context.watch<EditorSession>();
+    final anchorTag = context.select<EditorSession, String?>(
+      (s) => s.anchorTag,
+    );
     final ai = context.watch<AiTaggerState>();
 
     // The service exposes no explicit connection flag: a populated model
@@ -90,10 +92,10 @@ class StatusBar extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (session.anchorTag != null) ...[
+                if (anchorTag != null) ...[
                   const SizedBox(width: 18),
                   Flexible(
-                    child: _AnchorPill(session: session, l10n: l10n),
+                    child: _AnchorPill(anchorTag: anchorTag, l10n: l10n),
                   ),
                 ],
               ],
@@ -132,9 +134,9 @@ class _Dot extends StatelessWidget {
 /// Shows which tag new additions are anchored after, with a click-to-clear
 /// affordance mirroring the holder toggle in the editor.
 class _AnchorPill extends StatelessWidget {
-  const _AnchorPill({required this.session, required this.l10n});
+  const _AnchorPill({required this.anchorTag, required this.l10n});
 
-  final EditorSession session;
+  final String anchorTag;
   final AppLocalizations l10n;
 
   @override
@@ -144,7 +146,7 @@ class _AnchorPill extends StatelessWidget {
       message: l10n.anchorClearTooltip,
       waitDuration: const Duration(milliseconds: 600),
       child: InkWell(
-        onTap: session.clearAnchor,
+        onTap: () => context.read<EditorSession>().clearAnchor(),
         borderRadius: BorderRadius.circular(AppRadii.pill),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
@@ -160,7 +162,7 @@ class _AnchorPill extends StatelessWidget {
               const SizedBox(width: 5),
               Flexible(
                 child: Text(
-                  l10n.anchorStatusLabel(session.anchorTag!),
+                  l10n.anchorStatusLabel(anchorTag),
                   overflow: TextOverflow.ellipsis,
                   style: monoStyle(
                     context,

@@ -90,6 +90,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> updateCommonTags(List<String> tags) async {
     _commonTags = tags;
+    _ungroupedTagsCache = null;
     notifyListeners();
     await _settingsService.saveCommonTags(tags);
     await _pruneGroups();
@@ -101,13 +102,16 @@ class AppState extends ChangeNotifier {
     final newTags = tags.where(seen.add).toList();
     if (newTags.isNotEmpty) {
       _commonTags.addAll(newTags);
+      _ungroupedTagsCache = null;
       notifyListeners();
       await _settingsService.saveCommonTags(_commonTags);
     }
   }
 
   Future<void> removeCommonTags(List<String> tags) async {
-    _commonTags.removeWhere((tag) => tags.contains(tag));
+    final doomed = tags.toSet();
+    _commonTags.removeWhere(doomed.contains);
+    _ungroupedTagsCache = null;
     notifyListeners();
     await _settingsService.saveCommonTags(_commonTags);
     await _pruneGroups();
@@ -141,6 +145,7 @@ class AppState extends ChangeNotifier {
         else if (!doomed.contains(_commonTags[i]))
           _commonTags[i],
     ];
+    _ungroupedTagsCache = null;
     notifyListeners();
     await _settingsService.saveCommonTags(_commonTags);
     // Prune first: it drops the doomed tags from their groups. Then place the
@@ -193,6 +198,7 @@ class AppState extends ChangeNotifier {
 
   late List<TagGroup> _tagGroups;
   Map<String, TagGroup> _tagToGroup = {};
+  List<String>? _ungroupedTagsCache;
 
   List<TagGroup> get tagGroups => _tagGroups;
 
@@ -200,14 +206,16 @@ class AppState extends ChangeNotifier {
   TagGroup? groupOfTag(String tag) => _tagToGroup[tag];
 
   /// Library tags not referenced by any group, in library order.
-  List<String> get ungroupedTags =>
-      _commonTags.where((t) => !_tagToGroup.containsKey(t)).toList();
+  List<String> get ungroupedTags => _ungroupedTagsCache ??= _commonTags
+      .where((t) => !_tagToGroup.containsKey(t))
+      .toList();
 
   void _rebuildTagToGroup() {
     _tagToGroup = {
       for (final group in _tagGroups)
         for (final tag in group.tags) tag: group,
     };
+    _ungroupedTagsCache = null;
   }
 
   Future<void> _saveGroups() async {
@@ -352,10 +360,11 @@ class AppState extends ChangeNotifier {
       throw const FormatException('not a tag library export');
     }
 
+    final existing = _commonTags.toSet();
     final incoming = <String>{};
     final newTags = <String>[
       for (final tag in [...entries.expand((e) => e.tags), ...ungrouped])
-        if (!_commonTags.contains(tag) && incoming.add(tag)) tag,
+        if (!existing.contains(tag) && incoming.add(tag)) tag,
     ];
     if (newTags.isNotEmpty) await addCommonTags(newTags);
 
@@ -669,6 +678,7 @@ class AppState extends ChangeNotifier {
     );
     _activeCaptionTypeId = await _settingsService.loadActiveCaptionTypeId();
     _commonTags = await _settingsService.loadCommonTags();
+    _ungroupedTagsCache = null;
     _tagGroups = await _settingsService.loadTagGroups();
     _rebuildTagToGroup();
     _collapsedGroups = (await _settingsService.loadCollapsedTagGroups())

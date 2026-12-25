@@ -400,5 +400,33 @@ void main() {
       expect(undo.restored, 1);
       expect(await readCap('002'), 'b,  c ,d');
     });
+
+    test('undo stack evicts oldest operations past maxHistory', () async {
+      final capped = TagOps(dataset: dataset, maxHistory: 2);
+      for (var i = 0; i < 4; i++) {
+        capped.pushOperation(
+          TagOperation(
+            label: 'op-$i',
+            edits: [
+              CaptionEdit(
+                imagePath: img('001'),
+                captionPath: cap('001'),
+                before: 'b$i',
+                after: 'a$i',
+              ),
+            ],
+          ),
+        );
+      }
+      expect(capped.undoLabel, 'op-3');
+      // Only 2 operations remain in the stack; verify after clearing.
+      final first = await capped.undo();
+      expect(first.failed, 0);
+      expect(capped.undoLabel, 'op-2');
+      final second = await capped.undo();
+      expect(second.failed, 0);
+      expect(capped.canUndo, isFalse);
+      capped.dispose();
+    });
   });
 }

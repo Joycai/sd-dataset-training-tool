@@ -96,23 +96,30 @@ class ContextBudget {
 
   /// Deliberately over-estimates by ~10%: running out of window mid-stream
   /// is an error, trimming early merely loses a little history.
+  int _estimateMessage(ChatMessage m) {
+    var tokens = 4; // per-message protocol overhead
+    if (m.replay != null) tokens += estimateText(jsonEncode(m.replay!.data));
+    for (final p in m.parts) {
+      if (p.isImage) {
+        tokens += imageTokens;
+      } else if (p.text != null) {
+        tokens += estimateText(p.text!);
+      }
+    }
+    for (final c in m.toolCalls) {
+      tokens += estimateText(c.name) + estimateText(c.argumentsJson) + 8;
+    }
+    return tokens;
+  }
+
+  static int _padded(int rawTokens) => (rawTokens * 1.1).ceil();
+
   int estimate(List<ChatMessage> history) {
     var tokens = 0;
     for (final m in history) {
-      if (m.replay != null) tokens += estimateText(jsonEncode(m.replay!.data));
-      tokens += 4; // per-message protocol overhead
-      for (final p in m.parts) {
-        if (p.isImage) {
-          tokens += imageTokens;
-        } else if (p.text != null) {
-          tokens += estimateText(p.text!);
-        }
-      }
-      for (final c in m.toolCalls) {
-        tokens += estimateText(c.name) + estimateText(c.argumentsJson) + 8;
-      }
+      tokens += _estimateMessage(m);
     }
-    return (tokens * 1.1).ceil();
+    return _padded(tokens);
   }
 
   /// ASCII ≈ 4 chars/token; CJK and other non-ASCII ≈ 1.7 chars/token.
@@ -151,11 +158,15 @@ class ContextBudget {
   CompactResult compact(List<ChatMessage> history) {
     final imagesDropped = _capImages(history);
     var folded = 0;
+    var rawTokens = 0;
+    for (final m in history) {
+      rawTokens += _estimateMessage(m);
+    }
 
     CompactResult result() => (
       folded: folded,
       imagesDropped: imagesDropped,
-      stillOverBudget: windowExhausted || estimate(history) > inputBudget,
+      stillOverBudget: windowExhausted || _padded(rawTokens) > inputBudget,
     );
 
     // The image cap above still applies — it bounds request bytes and is
@@ -164,12 +175,12 @@ class ContextBudget {
     // would elide every foldable message to prove it.
     if (windowExhausted) return result();
 
-    if (estimate(history) <= inputBudget) return result();
+    if (_padded(rawTokens) <= inputBudget) return result();
 
     // Signed protocol output is indivisible. Retire a whole old exchange,
     // including every tool result, instead of eliding text while replaying
     // its hidden original. Keep the protected tail and pinned source data.
-    while (estimate(history) > inputBudget) {
+    while (_padded(rawTokens) > inputBudget) {
       final start = history.isNotEmpty && history.first.role == ChatRole.system
           ? 1
           : 0;
@@ -186,10 +197,13 @@ class ContextBudget {
           !exchange.any((m) => m.replay != null)) {
         break;
       }
+      for (final m in exchange) {
+        rawTokens -= _estimateMessage(m);
+      }
       folded += exchange.length;
       history.removeRange(start, boundary);
     }
-    if (estimate(history) <= inputBudget) return result();
+    if (_padded(rawTokens) <= inputBudget) return result();
 
     bool isProtected(int i) => i == 0 || i >= history.length - protectedTail;
 
@@ -201,9 +215,11 @@ class ContextBudget {
         if (m.role != ChatRole.tool || m.pinned != pinned || _isElided(m)) {
           continue;
         }
+        final before = _estimateMessage(m);
         _elide(m, 'tool result');
+        rawTokens -= before - _estimateMessage(m);
         folded++;
-        if (estimate(history) <= inputBudget) return true;
+        if (_padded(rawTokens) <= inputBudget) return true;
       }
       return false;
     }
@@ -221,9 +237,11 @@ class ContextBudget {
         continue;
       }
       if (_isElided(m)) continue;
+      final before = _estimateMessage(m);
       _elide(m, m.role == ChatRole.user ? 'user message' : 'assistant message');
+      rawTokens -= before - _estimateMessage(m);
       folded++;
-      if (estimate(history) <= inputBudget) return result();
+      if (_padded(rawTokens) <= inputBudget) return result();
     }
 
     // Pass 3: nothing cheap is left — the pinned bodies go too.

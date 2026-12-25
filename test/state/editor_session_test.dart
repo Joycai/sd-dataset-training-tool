@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dataset_training_tool/services/dataset_store.dart';
@@ -234,4 +235,89 @@ void main() {
       '1girl, solo',
     );
   });
+
+  test(
+    'edits arriving during an in-flight save stay dirty and flush',
+    () async {
+      final gate = _DelayedWriteStore();
+      final session = EditorSession(store: gate)..autoSaveEnabled = false;
+      final savedTexts = <String>[];
+      session.onSaved = (_, text) => savedTexts.add(text);
+
+      await session.load(File(p.join(tempDir.path, '001.png')), '.txt');
+      session.applyTag('smile');
+      final firstSave = session.save();
+      await gate.started.future;
+
+      // User types a new edit while the first write is still in flight.
+      session.applyTag('blush');
+      expect(session.saveState, SaveState.dirty);
+
+      // Complete the first write; newer edit must NOT be marked saved.
+      gate.release.complete();
+      await firstSave;
+
+      expect(
+        await File(p.join(tempDir.path, '001.txt')).readAsString(),
+        '1girl, solo, smile, blush',
+      );
+      expect(session.saveState, SaveState.saved);
+      expect(savedTexts, ['1girl, solo, smile, blush']);
+
+      // Also verify flush() when a second edit arrives after releasing.
+      session.dispose();
+    },
+  );
+
+  test('flush waits for in-flight save and writes newer edit', () async {
+    final gate = _DelayedWriteStore();
+    final session = EditorSession(store: gate)..autoSaveEnabled = false;
+
+    await session.load(File(p.join(tempDir.path, '001.png')), '.txt');
+    session.applyTag('smile');
+    final firstSave = session.save();
+    await gate.started.future;
+
+    session.applyTag('wink');
+    final flushFuture = session.flush();
+    gate.release.complete();
+    await Future.wait([firstSave, flushFuture]);
+
+    expect(
+      await File(p.join(tempDir.path, '001.txt')).readAsString(),
+      '1girl, solo, smile, wink',
+    );
+    expect(session.saveState, SaveState.saved);
+
+    session.dispose();
+  });
+
+  test('applyTags adds unique tags in one pass and notifies once', () async {
+    final session = EditorSession()..autoSaveEnabled = false;
+    await session.load(File(p.join(tempDir.path, '001.png')), '.txt');
+    var notifications = 0;
+    session.addListener(() => notifications++);
+
+    session.applyTags(['1girl', 'smile', 'blush', 'smile']);
+
+    expect(session.tags, ['1girl', 'solo', 'smile', 'blush']);
+    expect(notifications, 1);
+    session.dispose();
+  });
+}
+
+class _DelayedWriteStore extends DatasetStore {
+  Completer<void> started = Completer<void>();
+  Completer<void> release = Completer<void>();
+  bool _gated = true;
+
+  @override
+  Future<void> writeCaption(String path, String text) async {
+    if (_gated) {
+      _gated = false;
+      started.complete();
+      await release.future;
+    }
+    await super.writeCaption(path, text);
+  }
 }

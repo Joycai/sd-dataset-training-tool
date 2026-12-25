@@ -60,7 +60,9 @@ class WorkbenchTopBar extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final semantic = context.semantic;
     final scheme = Theme.of(context).colorScheme;
-    final appState = context.watch<AppState>();
+    final themeMode = context.select<AppState, ThemeMode>(
+      (s) => s.currentThemeMode,
+    );
     final tagOps = context.watch<TagOps>();
     final layout = context.watch<WorkbenchLayout>();
 
@@ -112,9 +114,9 @@ class WorkbenchTopBar extends StatelessWidget {
             onPressed: onToggleAgent,
           ),
           _BarIconButton(
-            icon: _themeIcon(appState.currentThemeMode),
+            icon: _themeIcon(themeMode),
             tooltip: l10n.toggleTheme,
-            onPressed: () => _cycleTheme(appState),
+            onPressed: () => _cycleTheme(context.read<AppState>()),
           ),
           _BarIconButton(
             icon: Icons.view_sidebar_outlined,

@@ -24,7 +24,10 @@ import '../state/dataset_state.dart';
 import '../state/tag_ops.dart';
 import '../utils/tag_text.dart';
 import 'agent_tools.dart';
-import 'dataset_tools.dart';
+import 'dataset_tool_helpers.dart';
+
+export 'dataset_tool_helpers.dart'
+    show captionVariantPath, findCaptionType, unknownCaptionType;
 
 /// Per-file text cap for read_caption_file; prose captions are short, so
 /// anything past this is almost certainly not a caption at all.
@@ -110,7 +113,9 @@ List<AgentTool> buildCaptionVariantTools(
       final present = {for (final t in types) t.extension: 0};
       final missing = <String>[];
       for (final f in d.scopedFiles) {
+        if (OperationContext.stopped) break;
         for (final t in types) {
+          if (OperationContext.stopped) break;
           if (await _hasVariant(d, t, f.path)) {
             present[t.extension] = present[t.extension]! + 1;
           } else if (t.extension == missingType?.extension) {
@@ -216,6 +221,10 @@ List<AgentTool> buildCaptionVariantTools(
   ),
   AgentTool(
     isWrite: true,
+    writeGuard: const WriteGuard.captions(
+      singleImageArg: 'path',
+      extensionArgs: ['extension', 'expect_tags_from'],
+    ),
     spec: const AgentToolSpec(
       name: 'write_caption_file',
       description:
@@ -434,6 +443,9 @@ List<AgentTool> buildCaptionVariantTools(
   ),
   AgentTool(
     isWrite: true,
+    writeGuard: const WriteGuard.captions(
+      extensionArgs: ['source_extension', 'target_extension'],
+    ),
     spec: const AgentToolSpec(
       name: 'convert_captions_to_json',
       description:
@@ -919,6 +931,9 @@ AgentTool _convertCaptionsToTags(
   TagOps tagOps,
 ) => AgentTool(
   isWrite: true,
+  writeGuard: const WriteGuard.captions(
+    extensionArgs: ['source_extension', 'target_extension'],
+  ),
   spec: const AgentToolSpec(
     name: 'convert_captions_to_tags',
     description:
@@ -1616,9 +1631,6 @@ Future<_LosslessCheck> _checkLossless({
   return (error: null, verified: sourceTags.length);
 }
 
-String captionVariantPath(String imagePath, CaptionType type) =>
-    captionPathOf(imagePath, type.extension);
-
 /// Whether the image has a non-empty caption file of this type. The active
 /// type answers from the dataset state (the scan's authority); other types
 /// are checked on disk, with a non-empty file as the proxy for "captioned".
@@ -1638,18 +1650,3 @@ Future<bool> _hasVariant(
     return false;
   }
 }
-
-/// Resolves a model-supplied extension (with or without the dot, any case)
-/// against the enabled types.
-CaptionType? findCaptionType(List<CaptionType> types, String extension) {
-  var normalized = extension.trim().toLowerCase();
-  if (!normalized.startsWith('.')) normalized = '.$normalized';
-  for (final t in types) {
-    if (t.extension == normalized) return t;
-  }
-  return null;
-}
-
-String unknownCaptionType(String extension, List<CaptionType> types) =>
-    '"$extension" is not a configured caption type; available: '
-    '${types.map((t) => '${t.extension} (${t.label})').join(', ')}';

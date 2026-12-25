@@ -129,3 +129,10 @@ enum TagGlossDisplay {
     _ => TagGlossDisplay.inline,
   };
 }
+
+final RegExp _kValidLanguageCode = RegExp(r'^[A-Za-z0-9_-]{1,32}$');
+
+/// Validates a translation glossary language code before using it as a
+/// filename stem on disk.
+bool isValidTranslationLanguageCode(String code) =>
+    _kValidLanguageCode.hasMatch(code);

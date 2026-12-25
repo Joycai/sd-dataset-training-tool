@@ -74,6 +74,7 @@ class AiTaggerState extends ChangeNotifier {
   bool _escapeParentheses = false;
   bool _showNewOnly = false;
   List<String> _ignoreTags = [];
+  Set<String>? _lowerIgnoreTagsCache;
 
   List<AiModelInfo> _models = const [];
   bool _loadingModels = false;
@@ -140,6 +141,7 @@ class AiTaggerState extends ChangeNotifier {
     _escapeParentheses = await _settings.loadAiEscapeParentheses();
     _showNewOnly = await _settings.loadAiShowNewOnly();
     _ignoreTags = await _settings.loadAiIgnoreTags();
+    _lowerIgnoreTagsCache = null;
     notifyListeners();
   }
 
@@ -199,6 +201,7 @@ class AiTaggerState extends ChangeNotifier {
         .toList();
     if (listEquals(tags, _ignoreTags)) return;
     _ignoreTags = tags;
+    _lowerIgnoreTagsCache = null;
     notifyListeners();
     await _settings.saveAiIgnoreTags(tags);
   }
@@ -294,7 +297,9 @@ class AiTaggerState extends ChangeNotifier {
   List<AiPrediction>? resultFor(String path) {
     final raw = _cache[path];
     if (raw == null || _ignoreTags.isEmpty) return raw;
-    final ignore = _ignoreTags.map((t) => t.toLowerCase()).toSet();
+    final ignore = _lowerIgnoreTagsCache ??= _ignoreTags
+        .map((t) => t.toLowerCase())
+        .toSet();
     return raw.where((p) => !ignore.contains(p.tag.toLowerCase())).toList();
   }
 

@@ -1,3 +1,4 @@
+import gc
 import sys
 from . import cmd_args
 import torch
@@ -71,6 +72,7 @@ def get_optimal_device():
 
 # from AUTOMATIC1111's SDwebUI
 def torch_gc():
+    gc.collect()
     if torch.cuda.is_available():
         with get_cuda():
             torch.cuda.empty_cache()

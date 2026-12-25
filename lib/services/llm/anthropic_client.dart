@@ -198,7 +198,10 @@ class AnthropicClient implements LlmClient, LlmEndpointInspector {
 
   Future<String> _readBody(http.StreamedResponse resp) async {
     try {
-      return utf8.decode(await resp.stream.toBytes(), allowMalformed: true);
+      return utf8.decode(
+        await resp.stream.toBytes().timeout(connectTimeout),
+        allowMalformed: true,
+      );
     } catch (_) {
       return '';
     }
@@ -254,6 +257,7 @@ class AnthropicClient implements LlmClient, LlmEndpointInspector {
       );
 
       try {
+        var stopped = false;
         await for (final data in events) {
           final Map<String, dynamic> obj;
           try {
@@ -347,8 +351,9 @@ class AnthropicClient implements LlmClient, LlmEndpointInspector {
                     : 'API error.',
               );
             case 'message_stop':
-              break;
+              stopped = true;
           }
+          if (stopped) break;
         }
       } on http.ClientException {
         if (cancel?.isCancelled ?? false) return;

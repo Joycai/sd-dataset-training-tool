@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -491,4 +492,72 @@ void main() {
       );
     }
   });
+
+  test('Anthropic message_stop finishes without waiting for EOF', () async {
+    final controller = StreamController<List<int>>();
+    final p = profile.copyWith(kind: LlmApiKind.anthropic);
+    final client = AnthropicClient(
+      idleTimeout: const Duration(milliseconds: 200),
+      clientFactory: () => MockClient.streaming((req, _) async {
+        controller.add(
+          utf8.encode(
+            sse([
+              {
+                'type': 'content_block_delta',
+                'index': 0,
+                'delta': {'type': 'text_delta', 'text': 'done'},
+              },
+              {
+                'type': 'message_delta',
+                'delta': {'stop_reason': 'end_turn'},
+              },
+              {'type': 'message_stop'},
+            ]),
+          ),
+        );
+        // Deliberately leave controller open to simulate a lingering relay.
+        return http.StreamedResponse(controller.stream, 200);
+      }),
+    );
+    try {
+      final events = await client
+          .chat(profile: p, messages: [ChatMessage.user('hi')])
+          .toList()
+          .timeout(const Duration(seconds: 2));
+      expect(events.whereType<TextDelta>().single.text, 'done');
+      expect(events.whereType<StreamDone>(), hasLength(1));
+    } finally {
+      await controller.close();
+    }
+  });
+
+  test(
+    'JsonProtocolClient skips malformed SSE frames and preserves 502 status',
+    () async {
+      final client = ResponsesClient(
+        clientFactory: () => MockClient.streaming((req, _) async {
+          final body =
+              'data: not-json\n\ndata: {"type":"response.completed","response":{"output":[]}}\n\n';
+          return http.StreamedResponse(Stream.value(utf8.encode(body)), 200);
+        }),
+      );
+      final events = await client
+          .chat(profile: profile, messages: [ChatMessage.user('hi')])
+          .toList();
+      expect(events.whereType<StreamDone>(), hasLength(1));
+
+      final probeClient = ResponsesClient(
+        clientFactory: () => MockClient(
+          (req) async => http.Response('<html>Bad Gateway</html>', 502),
+        ),
+      );
+      final probe = await probeClient.sendProbe(
+        profile,
+        messages: [ChatMessage.user('hi')],
+        maxTokens: 16,
+      );
+      expect(probe.statusCode, 502);
+      expect(probe.message, contains('Bad Gateway'));
+    },
+  );
 }

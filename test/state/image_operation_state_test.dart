@@ -307,4 +307,69 @@ void main() {
         ? 'Symlink privileges are environment-dependent'
         : false,
   );
+
+  test(
+    'case-only extension rename commits and undoes without deleting file',
+    () async {
+      final upperDir = p.join(temp.path, 'upper');
+      await Directory(upperDir).create();
+      final bytes = img.encodePng(img.Image(width: 24, height: 24));
+      final upperPath = p.join(upperDir, 'photo.PNG');
+      await File(upperPath).writeAsBytes(bytes);
+      await File(p.join(upperDir, 'photo.txt')).writeAsString('tag');
+
+      final upperDataset = DatasetState(store: store);
+      await upperDataset.scan(
+        directoryPath: upperDir,
+        recursive: true,
+        captionExtension: '.txt',
+      );
+      final upperTags = TagOps(dataset: upperDataset);
+      final upperState = ImageOperationState(
+        dataset: upperDataset,
+        tagOps: upperTags,
+        serverUrl: () => 'http://unused',
+      );
+      try {
+        final plan = await upperState.prepare(
+          paths: ['photo.PNG'],
+          recipe: ImageRecipe.fromJson({'format': 'png'}),
+          replace: true,
+        );
+        expect(plan.items.single.source, isNot(plan.items.single.target));
+        final applied = await upperState.apply(
+          plan.id,
+          plan.digest,
+          approved: true,
+        );
+        expect(applied.status, 'completed');
+        expect(await File(plan.items.single.target).exists(), true);
+
+        final undone = await upperState.undo(plan.id, approved: true);
+        expect(undone.status, 'undone');
+        expect(await File(upperPath).exists(), true);
+        expect(await File(upperPath).readAsBytes(), bytes);
+      } finally {
+        upperState.dispose();
+        upperTags.dispose();
+        upperDataset.dispose();
+      }
+    },
+    skip: !Platform.isWindows
+        ? 'Case-only extension rename requires case-insensitive filesystem'
+        : false,
+  );
+
+  test('clearPlans drops retained plans and previews', () async {
+    final plan = await state.prepare(
+      paths: ['a.png'],
+      recipe: ImageRecipe.fromJson({}),
+    );
+    expect(state.plans.containsKey(plan.id), true);
+    expect(state.previews.containsKey(plan.id), true);
+    state.clearPlans();
+    expect(state.plans, isEmpty);
+    expect(state.previews, isEmpty);
+    expect(state.currentId, isNull);
+  });
 }

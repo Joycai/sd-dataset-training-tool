@@ -140,7 +140,8 @@ class TagLibraryBundle {
       translations: {
         if (json['translations'] case final Map raw)
           for (final entry in raw.entries)
-            if (entry.value is Map && '${entry.key}'.trim().isNotEmpty)
+            if (entry.value is Map &&
+                isValidTranslationLanguageCode('${entry.key}'))
               '${entry.key}': [
                 for (final e in (entry.value as Map).entries)
                   ?TagTranslation.fromJson('${e.key}', e.value),

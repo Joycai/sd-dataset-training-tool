@@ -56,6 +56,7 @@ class seed_x_translator:
                                                               cache_dir=paths.setting_model_path,
                                                               local_files_only=skip_online
                                                               ).to(devices.device)
+            self.model.eval()
             self.tokenizer = AutoTokenizer.from_pretrained(self.MODEL_REPO, legacy=False)
 
             if self.tokenizer.pad_token_id is None:
@@ -105,14 +106,15 @@ class seed_x_translator:
             return_attention_mask=True
         ).to(devices.device)
 
-        translated_chunk = self.model.generate(
-            **input_tokens,
-            max_new_tokens=512,
-            num_beams=4,
-            early_stopping=True,
-            pad_token_id=self.tokenizer.pad_token_id,
-            eos_token_id=self.tokenizer.eos_token_id,
-        )
+        with torch.inference_mode():
+            translated_chunk = self.model.generate(
+                **input_tokens,
+                max_new_tokens=512,
+                num_beams=4,
+                early_stopping=True,
+                pad_token_id=self.tokenizer.pad_token_id,
+                eos_token_id=self.tokenizer.eos_token_id,
+            )
         full_output = self.tokenizer.decode(translated_chunk[0], skip_special_tokens=True)
         full_output = full_output.replace(prompt.strip(), "")
         return full_output

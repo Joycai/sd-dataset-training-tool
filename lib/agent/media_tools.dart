@@ -21,7 +21,7 @@ import '../models/operation_context.dart';
 import '../services/ai_tagger_service.dart';
 import '../state/ai_tagger_state.dart';
 import 'agent_tools.dart';
-import 'dataset_tools.dart';
+import 'dataset_tool_helpers.dart';
 
 // --- WD tagger bridge ---------------------------------------------------
 

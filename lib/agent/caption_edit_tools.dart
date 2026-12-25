@@ -14,10 +14,9 @@
 /// so a *non-active* tag-list type can be edited without asking the user to
 /// switch types first — which is what the JSON tools have always allowed.
 ///
-/// Lives in its own file because it needs the caption-type helpers from
-/// `caption_variant_tools.dart`, which already imports `dataset_tools.dart`;
-/// putting it in the latter would close the import cycle. It is registered
-/// unconditionally all the same — it is a core write tool, not a variant one.
+/// Lives in its own file as a dedicated core write tool module, sharing
+/// caption-type and dataset helpers via `dataset_tool_helpers.dart`. It is
+/// registered unconditionally — it is a core write tool, not a variant one.
 library;
 
 import 'package:path/path.dart' as p;
@@ -27,8 +26,7 @@ import '../models/operation_context.dart';
 import '../state/tag_ops.dart';
 import '../utils/tag_text.dart';
 import 'agent_tools.dart';
-import 'caption_variant_tools.dart';
-import 'dataset_tools.dart';
+import 'dataset_tool_helpers.dart';
 
 /// How many per-image failures travel back in a result.
 const int _failureSample = 5;
@@ -39,6 +37,7 @@ const int _countSample = 60;
 List<AgentTool> buildCaptionEditTools(DatasetToolsDeps deps, TagOps tagOps) => [
   AgentTool(
     isWrite: true,
+    writeGuard: const WriteGuard.captions(extensionArgs: ['extension']),
     spec: _spec,
     handler: guardBusyExclusive(tagOps, (args) => _edit(deps, tagOps, args)),
   ),

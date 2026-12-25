@@ -61,6 +61,7 @@ class DatasetState extends ChangeNotifier {
   // Derived-list caches: several panels read these getters in every build,
   // so they are computed once per state change instead of once per read.
   List<File>? _visibleCache;
+  Map<String, int>? _visibleIndexByPath;
   int? _taggedCountCache;
   String _captionExtension = '.txt';
   CaptionFormat _captionFormat = CaptionFormat.tags;
@@ -158,6 +159,7 @@ class DatasetState extends ChangeNotifier {
   /// the files, captions, or filters.
   void _invalidateDerived() {
     _visibleCache = null;
+    _visibleIndexByPath = null;
     _taggedCountCache = null;
   }
 
@@ -234,8 +236,12 @@ class DatasetState extends ChangeNotifier {
       _selectedPath == null ? null : _fileByPath[_selectedPath];
 
   int get selectedVisibleIndex {
-    if (_selectedPath == null) return -1;
-    return visibleFiles.indexWhere((f) => f.path == _selectedPath);
+    final path = _selectedPath;
+    if (path == null) return -1;
+    final indexMap = _visibleIndexByPath ??= {
+      for (var i = 0; i < visibleFiles.length; i++) visibleFiles[i].path: i,
+    };
+    return indexMap[path] ?? -1;
   }
 
   bool hasCaption(String imagePath) => _hasCaption[imagePath] == true;

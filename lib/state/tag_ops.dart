@@ -140,9 +140,17 @@ class ReplayResult {
 /// so undo restores files byte-for-byte even though the rewrite itself
 /// normalizes separators to ", ".
 class TagOps extends ChangeNotifier {
-  TagOps({required this.dataset, this.beforeMutate, this.onCaptionsChanged});
+  TagOps({
+    required this.dataset,
+    this.beforeMutate,
+    this.onCaptionsChanged,
+    this.maxHistory = defaultMaxHistory,
+  });
+
+  static const int defaultMaxHistory = 50;
 
   final DatasetState dataset;
+  final int maxHistory;
 
   /// Awaited before any disk mutation; the workbench flushes the editor
   /// session here so pending edits are not silently overwritten.
@@ -404,7 +412,7 @@ class TagOps extends ChangeNotifier {
       return RewriteResult.failed('cannot write "$captionPath": $e');
     }
     dataset.updateCaptionText(imagePath, text);
-    _undoStack.add(
+    _recordUndo(
       TagOperation(
         label: label,
         edits: [
@@ -417,8 +425,16 @@ class TagOps extends ChangeNotifier {
         ],
       ),
     );
-    _redoStack.clear();
     return const RewriteResult.written();
+  }
+
+  void _recordUndo(TagOperation op) {
+    _undoStack.add(op);
+    _redoStack.clear();
+    final overflow = _undoStack.length - maxHistory;
+    if (overflow > 0) {
+      _undoStack.removeRange(0, overflow);
+    }
   }
 
   /// Records an operation whose file rewrites already happened elsewhere
@@ -434,8 +450,7 @@ class TagOps extends ChangeNotifier {
   /// the undo replay.
   void pushOperation(TagOperation op, {bool syncActiveCaptions = false}) {
     if (op.edits.isEmpty) return;
-    _undoStack.add(op);
-    _redoStack.clear();
+    _recordUndo(op);
     final applied = <String, String>{
       if (syncActiveCaptions)
         for (final e in op.edits)
@@ -548,8 +563,7 @@ class TagOps extends ChangeNotifier {
         dataset.updateCaptionTexts({
           for (final e in edits) e.imagePath: e.after,
         });
-        _undoStack.add(TagOperation(label: label, edits: edits));
-        _redoStack.clear();
+        _recordUndo(TagOperation(label: label, edits: edits));
       }
     } finally {
       _busy = false;

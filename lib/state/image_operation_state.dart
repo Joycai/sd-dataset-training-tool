@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -39,8 +40,31 @@ class ImageOperationState extends ChangeNotifier {
   final AiImageService ai;
   final ImageTransformService transforms;
   final ImageOperationStore store;
+  static const int _maxRetainedPlans = 5;
+
   final Map<String, ImageOperationPlan> plans = {};
   final Map<String, List<ImagePreview>> previews = {};
+
+  /// Drops retained plans and preview thumbnails (e.g. when switching datasets).
+  void clearPlans() {
+    plans.clear();
+    previews.clear();
+    currentId = null;
+    lastResult = null;
+    _notify();
+  }
+
+  void _evictOldPlans() {
+    while (plans.length > _maxRetainedPlans) {
+      final victim = plans.keys.firstWhere(
+        (id) => id != currentId,
+        orElse: () => plans.keys.first,
+      );
+      plans.remove(victim);
+      previews.remove(victim);
+    }
+  }
+
   bool _busy = false, _cancel = false, _disposed = false;
   int completed = 0, total = 0;
   String? currentId;
@@ -237,7 +261,10 @@ class ImageOperationState extends ChangeNotifier {
         _check();
         final item = items[index];
         final bytes = await dataset.store.readAsset(root, item.source);
-        if (sha256.convert(bytes).toString() != item.fingerprint) {
+        final digestHex = bytes.length >= 65536
+            ? await Isolate.run(() => _sha256Hex(bytes))
+            : _sha256Hex(bytes);
+        if (digestHex != item.fingerprint) {
           throw StateError('Source changed while preparing');
         }
         final foreground = recipe.needsAi
@@ -270,6 +297,7 @@ class ImageOperationState extends ChangeNotifier {
       }
       plans[id] = plan;
       previews[id] = List.unmodifiable(thumbs);
+      _evictOldPlans();
       await store.setStatus(plan, 'prepared');
       return plan;
     } catch (e) {
@@ -383,6 +411,8 @@ class ImageOperationState extends ChangeNotifier {
           return restored;
         });
         if (result == null) throw StateError('Dataset is busy');
+        plans.remove(id);
+        previews.remove(id);
         lastResult = result;
         if (plan['replace'] == true) {
           await onApplied?.call({
@@ -401,3 +431,5 @@ class ImageOperationState extends ChangeNotifier {
     super.dispose();
   }
 }
+
+String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();

@@ -416,6 +416,7 @@ List<AgentTool> buildTagLibraryTools(TagLibraryToolsDeps deps) {
 
     AgentTool(
       isWrite: true,
+      writeGuard: const WriteGuard.none(),
       spec: const AgentToolSpec(
         name: 'remove_library_tags',
         description:
@@ -456,6 +457,7 @@ List<AgentTool> buildTagLibraryTools(TagLibraryToolsDeps deps) {
       // would prompt as loudly for a rename, and a prompt that fires for
       // everything stops being read.
       isWrite: true,
+      writeGuard: const WriteGuard.none(),
       confirmWhen: (args) => optString(args, 'action') == 'delete',
       spec: AgentToolSpec(
         name: 'manage_tag_groups',

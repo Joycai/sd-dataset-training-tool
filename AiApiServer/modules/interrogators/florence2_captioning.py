@@ -1,6 +1,7 @@
 # pylint: disable=bad-indentation
 import os
 
+import torch
 from PIL import Image
 from transformers import AutoProcessor, AutoModelForCausalLM
 from transformers.dynamic_module_utils import get_imports
@@ -46,6 +47,7 @@ class Florence2Captioning:
                                                                   cache_dir=paths.setting_model_path,
                                                                   local_files_only=skip_online
                                                                   ).to(devices.device)
+            self.model.eval()
             self.processor = AutoProcessor.from_pretrained(self.MODEL_REPO,
                                                            trust_remote_code=True,
                                                            cache_dir=paths.setting_model_path,
@@ -68,13 +70,14 @@ class Florence2Captioning:
             image = image.convert("RGB")
         inputs = self.processor(text=prompt, images=image, return_tensors="pt").to(devices.device,
                                                                                    devices.get_torch_dtype())
-        generated_ids = self.model.generate(
-            input_ids=inputs["input_ids"],
-            pixel_values=inputs["pixel_values"],
-            max_new_tokens=1024,
-            do_sample=False,
-            num_beams=3,
-        )
+        with torch.inference_mode():
+            generated_ids = self.model.generate(
+                input_ids=inputs["input_ids"],
+                pixel_values=inputs["pixel_values"],
+                max_new_tokens=1024,
+                do_sample=False,
+                num_beams=3,
+            )
         generated_text = self.processor.batch_decode(generated_ids, skip_special_tokens=False)[0]
         parsed_answer = self.processor.post_process_generation(generated_text, task=self.cmd,
                                                                image_size=(image.width, image.height))

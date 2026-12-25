@@ -54,7 +54,9 @@ abstract class JsonProtocolClient implements LlmClient, LlmEndpointInspector {
 
   Stream<Map<String, dynamic>> objects(http.StreamedResponse response) async* {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final text = await response.stream.bytesToString().timeout(idleTimeout);
+      final text = await response.stream.bytesToString().timeout(
+        connectTimeout,
+      );
       throw LlmException(
         'HTTP ${response.statusCode}: ${text.substring(0, text.length.clamp(0, 600))}',
       );
@@ -63,7 +65,12 @@ abstract class JsonProtocolClient implements LlmClient, LlmEndpointInspector {
       response.stream,
     ).timeout(idleTimeout)) {
       if (data == '[DONE]') break;
-      final decoded = jsonDecode(data);
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(data);
+      } on FormatException {
+        continue;
+      }
       if (decoded is! Map<String, dynamic>) continue;
       if (decoded['error'] != null) {
         throw LlmException('API error: ${decoded['error']}');
@@ -129,9 +136,18 @@ abstract class JsonProtocolClient implements LlmClient, LlmEndpointInspector {
         ),
         timeout: timeout,
       );
-      final decoded = jsonDecode(
-        await response.stream.bytesToString().timeout(timeout ?? idleTimeout),
+      final bodyText = await response.stream.bytesToString().timeout(
+        timeout ?? connectTimeout,
       );
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(bodyText);
+      } on FormatException {
+        return ProbeResponse(
+          statusCode: response.statusCode,
+          message: bodyText.substring(0, bodyText.length.clamp(0, 600)),
+        );
+      }
       final map = decoded is Map<String, dynamic>
           ? decoded
           : <String, dynamic>{};
