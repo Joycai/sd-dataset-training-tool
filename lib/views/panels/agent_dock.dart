@@ -88,8 +88,8 @@ class _AgentDockState extends State<AgentDock> {
     return Size(width, height);
   }
 
-  /// Keeps both edges inside [area]; the offsets are from the bottom-right,
-  /// so the panel stays in its corner as the window resizes.
+  /// Keeps both edges inside [AgentDock.area]. Offsets from the bottom-right
+  /// keep the panel in its corner as the window resizes.
   (double, double) _clampOffset(double right, double bottom, Size size) {
     final maxRight = (widget.area.width - size.width).clamp(
       0.0,
@@ -163,10 +163,23 @@ class _AgentDockState extends State<AgentDock> {
     _persistOffset();
   }
 
+  Widget _buildHeader(BuildContext context) {
+    // Only the header needs busy changes. The profile menu watches AppState
+    // for model changes, and the transcript handles streaming text.
+    final (chat, _) = context.select((AgentChatState c) => (c, c.busy));
+    return AgentPanelHeader(
+      chat: chat,
+      onClose: widget.onClose,
+      minimized: _minimized,
+      onToggleMinimized: _toggleMinimized,
+      onDragUpdate: _onDrag,
+      onDragEnd: _persistOffset,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final chat = context.watch<AgentChatState>();
     final size = _size;
     final (right, bottom) = _clampOffset(_right, _bottom, size);
 
@@ -183,15 +196,11 @@ class _AgentDockState extends State<AgentDock> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AgentPanelHeader(
-                  chat: chat,
-                  onClose: widget.onClose,
-                  minimized: _minimized,
-                  onToggleMinimized: _toggleMinimized,
-                  onDragUpdate: _onDrag,
-                  onDragEnd: _persistOffset,
-                ),
-                if (!_minimized) const Expanded(child: AgentChatPanel()),
+                Builder(builder: _buildHeader),
+                if (!_minimized)
+                  const Expanded(
+                    child: RepaintBoundary(child: AgentChatPanel()),
+                  ),
               ],
             ),
             if (!_minimized)

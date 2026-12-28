@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
 import 'package:dataset_training_tool/l10n/delegates.dart';
 import 'package:dataset_training_tool/models/llm_models.dart';
+import 'package:dataset_training_tool/services/llm/llm_client.dart';
 import 'package:dataset_training_tool/services/settings_service.dart';
 import 'package:dataset_training_tool/state/agent_chat_state.dart';
 import 'package:dataset_training_tool/state/ai_tagger_state.dart';
@@ -10,12 +13,36 @@ import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:dataset_training_tool/theme/app_theme.dart';
 import 'package:dataset_training_tool/views/panels/agent_chat_panel.dart';
 import 'package:dataset_training_tool/views/panels/agent_dock.dart';
+import 'package:dataset_training_tool/views/panels/agent_panel_header.dart'
+    show AgentChromeButton;
+import 'package:dataset_training_tool/widgets/panel_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _StreamingClient extends Fake implements LlmClient {
+  final events = StreamController<LlmStreamEvent>();
+
+  @override
+  Stream<LlmStreamEvent> chat({
+    required LlmProviderProfile profile,
+    required List<ChatMessage> messages,
+    List<AgentToolSpec> tools = const [],
+    CancellationToken? cancel,
+  }) => events.stream;
+
+  @override
+  void dispose() => unawaited(events.close());
+}
+
 void main() {
+  const provider = LlmProvider(
+    id: 'p1',
+    name: 'Alpha',
+    models: [LlmModelConfig(id: 'm1', modelId: 'alpha-mini')],
+  );
+  late _StreamingClient client;
   late AppState appState;
   late DatasetState dataset;
   late AiTaggerState ai;
@@ -29,11 +56,13 @@ void main() {
     dataset = DatasetState();
     ai = AiTaggerState(SettingsService());
     tagOps = TagOps(dataset: dataset);
+    client = _StreamingClient();
     chat = AgentChatState(
       app: appState,
       dataset: dataset,
       tagOps: tagOps,
       aiTagger: ai,
+      clients: {LlmApiKind.openaiCompat: client},
     );
   });
 
@@ -42,6 +71,7 @@ void main() {
     tagOps.dispose();
     ai.dispose();
     dataset.dispose();
+    appState.dispose();
   });
 
   const stackKey = ValueKey('dock-area');
@@ -207,11 +237,7 @@ void main() {
     tester,
   ) async {
     await appState.updateLlmProviders([
-      const LlmProvider(
-        id: 'p1',
-        name: 'Alpha',
-        models: [LlmModelConfig(id: 'm1', modelId: 'alpha-mini')],
-      ),
+      provider,
       const LlmProvider(
         id: 'p2',
         name: 'Beta',
@@ -256,4 +282,105 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('the open composer follows profile availability in settings', (
+    tester,
+  ) async {
+    const area = Size(1000, 700);
+    useSurface(tester, area);
+    await tester.pumpWidget(harness(area));
+    await tester.pumpAndSettle();
+    bool enabled() => tester.widget<TextField>(find.byType(TextField)).enabled!;
+    expect(enabled(), isFalse);
+
+    await appState.updateLlmProviders([provider]);
+    await tester.pumpAndSettle();
+    expect(find.text('alpha-mini'), findsOneWidget);
+    expect(enabled(), isTrue);
+
+    await appState.updateLlmProviders([]);
+    await tester.pumpAndSettle();
+    expect(enabled(), isFalse);
+  });
+
+  testWidgets(
+    'busy transitions update the header while deltas rebuild only the panel',
+    (tester) async {
+      await appState.updateLlmProviders([provider]);
+      const area = Size(1000, 700);
+      useSurface(tester, area);
+      await tester.pumpWidget(harness(area));
+      await tester.pumpAndSettle();
+
+      // The transcript has its own paint layer inside the glass surface.
+      final panel = tester.widget<AgentChatPanel>(find.byType(AgentChatPanel));
+      expect(
+        find.descendant(
+          of: find.byType(AgentDock),
+          matching: find.byWidgetPredicate(
+            (w) => w is RepaintBoundary && w.child == panel,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<AgentPanelHeader>(find.byType(AgentPanelHeader)).chat,
+        same(chat),
+      );
+
+      final rebuilt = <Type>[];
+      final prevCallback = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+        rebuilt.add(e.widget.runtimeType);
+        prevCallback?.call(e, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = prevCallback);
+
+      final l10n = AppLocalizations.of(tester.element(find.byType(AgentDock)))!;
+      void expectControls({required bool busy}) {
+        expect(chat.busy, busy);
+        final newSession = tester.widget<AgentChromeButton>(
+          find.byWidgetPredicate(
+            (w) => w is AgentChromeButton && w.tooltip == l10n.agentNewSession,
+          ),
+        );
+        final switchProfile = tester.widget<PopupMenuButton<String>>(
+          find.byWidgetPredicate(
+            (w) =>
+                w is PopupMenuButton<String> &&
+                w.tooltip == l10n.agentSwitchProfile,
+          ),
+        );
+        expect(newSession.onPressed, busy ? isNull : isNotNull);
+        expect(switchProfile.enabled, !busy);
+      }
+
+      expectControls(busy: false);
+      final run = chat.send('Say hello');
+      await tester.pump();
+      expect(rebuilt, contains(AgentPanelHeader));
+      expectControls(busy: true);
+
+      for (final delta in ['hello ', 'world']) {
+        rebuilt.clear();
+        client.events.add(TextDelta(delta));
+        await tester.pump(); // Deliver the delta before the coalescing timer.
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(chat.busy, isTrue);
+        expect(rebuilt, contains(AgentChatPanel));
+        expect(rebuilt, isNot(contains(GlassSurface)));
+        expect(rebuilt, isNot(contains(AgentPanelHeader)));
+        expect(rebuilt, isNot(contains(AgentDock)));
+      }
+      expect(find.text('hello world'), findsOneWidget);
+
+      rebuilt.clear();
+      client.events.add(StreamDone(finishReason: 'stop'));
+      await client.events.close();
+      await run;
+      await tester.pump();
+      expect(rebuilt, contains(AgentPanelHeader));
+      expectControls(busy: false);
+    },
+  );
 }
