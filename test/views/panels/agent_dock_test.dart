@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dataset_training_tool/agent/agent_session.dart';
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
 import 'package:dataset_training_tool/l10n/delegates.dart';
 import 'package:dataset_training_tool/models/llm_models.dart';
@@ -10,6 +13,7 @@ import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:dataset_training_tool/theme/app_theme.dart';
 import 'package:dataset_training_tool/views/panels/agent_chat_panel.dart';
 import 'package:dataset_training_tool/views/panels/agent_dock.dart';
+import 'package:dataset_training_tool/widgets/panel_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -256,4 +260,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'streaming text deltas isolate repaints and skip rebuilding dock chrome',
+    (tester) async {
+      const area = Size(1000, 700);
+      useSurface(tester, area);
+      await tester.pumpWidget(harness(area));
+      await tester.pumpAndSettle();
+
+      // The transcript has its own paint layer inside the glass surface.
+      final panel = tester.widget<AgentChatPanel>(find.byType(AgentChatPanel));
+      expect(
+        find.descendant(
+          of: find.byType(AgentDock),
+          matching: find.byWidgetPredicate(
+            (w) => w is RepaintBoundary && w.child == panel,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<AgentPanelHeader>(find.byType(AgentPanelHeader)).chat,
+        same(chat),
+      );
+
+      final rebuilt = <Type>[];
+      final prevCallback = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+        rebuilt.add(e.widget.runtimeType);
+        prevCallback?.call(e, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = prevCallback);
+
+      final controller = StreamController<AgentUiEvent>();
+      final consume = chat.consumeEventsForTest(controller.stream);
+      controller.add(AgentTextDelta('hello '));
+      await tester.pump(const Duration(milliseconds: 50));
+      controller.add(AgentTextDelta('world'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await controller.close();
+      await consume;
+      await tester.pump();
+
+      expect(find.text('hello world'), findsOneWidget);
+      expect(rebuilt, contains(AgentChatPanel));
+      expect(rebuilt, isNot(contains(GlassSurface)));
+      expect(rebuilt, isNot(contains(AgentPanelHeader)));
+      expect(rebuilt, isNot(contains(AgentDock)));
+    },
+  );
 }
