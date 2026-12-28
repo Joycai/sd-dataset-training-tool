@@ -324,6 +324,7 @@ AgentTool buildConvertCaptionsToTagsTool(
       final rel = p.relative(f.path, from: root);
 
       ({List<String> tags, String? nl}) split;
+      var skippedHere = 0;
       if (jsonSource) {
         // Always from disk, even when the JSON type is the active one: the
         // tag index's view of a JSON caption is a deduped flat list with no
@@ -359,7 +360,7 @@ AgentTool buildConvertCaptionsToTagsTool(
           skipFields: skipFields,
         );
         unlistedKeys.addAll(flat.unlisted);
-        skippedFieldTags += flat.skipped;
+        skippedHere = flat.skipped;
         split = (tags: flat.tags, nl: flat.nl);
       } else {
         List<String> parts;
@@ -390,19 +391,20 @@ AgentTool buildConvertCaptionsToTagsTool(
       // put it. Losing it is legitimate here — it is what "convert to
       // WD14" means — but it is never silent.
       final nl = target.format == CaptionFormat.animaTag ? split.nl : null;
-      if (split.nl != null) {
-        nl == null ? droppedDescriptions++ : carriedDescriptions++;
-      }
 
+      // Count a rule once per written caption, even if several JSON fields
+      // contained the same tag.
+      final droppedHere = <String>{};
+      final renamedHere = <String>{};
       final kept = <String>[];
       for (final tag in split.tags) {
         final key = tagLookupKey(tag);
         if (drop.contains(key)) {
-          dropped[tag] = (dropped[tag] ?? 0) + 1;
+          droppedHere.add(tag);
           continue;
         }
         final replacement = rename[key];
-        if (replacement != null) renamed[tag] = (renamed[tag] ?? 0) + 1;
+        if (replacement != null && replacement != tag) renamedHere.add(tag);
         kept.add(respell(replacement ?? tag));
       }
 
@@ -452,6 +454,16 @@ AgentTool buildConvertCaptionsToTagsTool(
         continue;
       }
       written++;
+      skippedFieldTags += skippedHere;
+      if (split.nl != null) {
+        nl == null ? droppedDescriptions++ : carriedDescriptions++;
+      }
+      for (final tag in droppedHere) {
+        dropped[tag] = (dropped[tag] ?? 0) + 1;
+      }
+      for (final tag in renamedHere) {
+        renamed[tag] = (renamed[tag] ?? 0) + 1;
+      }
       edits.add(
         CaptionEdit(
           imagePath: f.path,
@@ -497,8 +509,8 @@ AgentTool buildConvertCaptionsToTagsTool(
       // that never fired is visible by its absence — a remove rule with
       // no count matched nothing and probably names a tag that is not
       // there.
-      'removed_tags': _topCounts(dropped),
-      'renamed_tags': _topCounts(renamed),
+      'removed_tags': topTagCounts(dropped),
+      'renamed_tags': topTagCounts(renamed),
       if (unlistedKeys.isNotEmpty) 'unlisted_keys_seen': unlistedKeys.toList(),
       if (skippedFieldTags > 0) 'tags_skipped_by_field': skippedFieldTags,
       if (failures.isNotEmpty) ...{
@@ -530,13 +542,4 @@ List<String> _byPriority(List<String> tags, Map<String, int> priority) {
   }
   final ranks = buckets.keys.toList()..sort();
   return [for (final rank in ranks) ...buckets[rank]!, ...rest];
-}
-
-/// Counts as a plain map, biggest first and capped — a dataset can carry
-/// hundreds of distinct dropped tags and the whole list would crowd out the
-/// rest of the answer.
-Map<String, int> _topCounts(Map<String, int> counts, {int limit = 60}) {
-  final entries = counts.entries.toList()
-    ..sort((a, b) => b.value.compareTo(a.value));
-  return {for (final e in entries.take(limit)) e.key: e.value};
 }

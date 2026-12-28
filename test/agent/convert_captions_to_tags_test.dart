@@ -180,22 +180,30 @@ void main() {
 
     test('an existing target is kept unless overwrite is set', () async {
       await File(cap('001', '.txt')).writeAsString('hand written');
-      var out = await call('convert_captions_to_tags', {
+      final args = {
         'source_extension': '.atxt',
         'target_extension': '.txt',
-      });
+        'remove': ['newest'],
+        'rename': {'@my artist': 'my artist'},
+      };
+      var out = await call('convert_captions_to_tags', args);
       expect(out['skipped_existing'], 1);
+      expect(out['removed_tags'], {'newest': 1});
+      expect(out['renamed_tags'], isEmpty);
+      expect(out['descriptions_dropped'], isNull);
       expect(await read('001', '.txt'), 'hand written');
 
       out = await call('convert_captions_to_tags', {
-        'source_extension': '.atxt',
-        'target_extension': '.txt',
+        ...args,
         'overwrite': true,
       });
       // Only 001 changes: the first call already produced 002's target, and
       // an identical rewrite counts as unchanged rather than a write.
       expect(out['written'], 1);
       expect(out['unchanged'], 1);
+      expect(out['removed_tags'], {'newest': 1});
+      expect(out['renamed_tags'], {'@my artist': 1});
+      expect(out['descriptions_dropped'], 1);
       expect(await read('001', '.txt'), isNot('hand written'));
     });
 
@@ -301,6 +309,20 @@ void main() {
       final out = await call('convert_captions_to_json', jsonArgs());
       expect(out['written'], 2);
       expect(out['descriptions_dropped'], 1);
+
+      final repeat = await call('convert_captions_to_json', jsonArgs());
+      expect(repeat['skipped_existing'], 2);
+      expect(repeat['descriptions_dropped'], isNull);
+    });
+
+    test('assign cannot silently lose a tag in the prose field', () async {
+      final out = await call('convert_captions_to_json', {
+        ...jsonArgs(nlField: 'nl'),
+        'assign': {'1girl': 'nl'},
+      });
+      expect(out['error'], contains('nl_field'));
+      expect(File(cap('001', '.json')).existsSync(), isFalse);
+      expect(File(cap('002', '.json')).existsSync(), isFalse);
     });
 
     test('nl_field must be a string field that is not the catch-all', () async {
@@ -409,6 +431,25 @@ void main() {
         r'blue_eyes, smile, indoors',
       );
     });
+
+    test(
+      'a rule counts each written caption once across JSON fields',
+      () async {
+        await writeJson('001', {
+          'first': ['safe', 'smile'],
+          'second': ['safe', 'smile'],
+        });
+        final out = await call('convert_captions_to_tags', {
+          'source_extension': '.json',
+          'target_extension': '.txt',
+          'remove': ['safe'],
+          'rename': {'smile': 'happy', '1boy': '1boy'},
+        });
+        expect(out['written'], 2);
+        expect(out['removed_tags'], {'safe': 2});
+        expect(out['renamed_tags'], {'smile': 1});
+      },
+    );
 
     test('an unlisted key keeps its tags and is named', () async {
       final out = await call('convert_captions_to_tags', {

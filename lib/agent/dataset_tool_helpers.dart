@@ -132,6 +132,14 @@ String? resolveImageKey(DatasetState dataset, String root, String rel) {
   return resolved == null ? null : canonicalIndex(dataset)[resolved];
 }
 
+/// Returns the [limit] most frequent tags in [counts], highest count first,
+/// to keep a batch tool's audit summary small.
+Map<String, int> topTagCounts(Map<String, int> counts, {int limit = 60}) {
+  final entries = counts.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  return {for (final e in entries.take(limit)) e.key: e.value};
+}
+
 /// The outcome of lining a model-supplied tag order up against a caption's
 /// own tags: [ordered] is the reordered caption, [unknown] the entries that
 /// match no tag on the image, [missing] the tags left out of the order.

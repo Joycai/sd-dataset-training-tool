@@ -514,9 +514,9 @@ Future<AgentToolResult> _edit(
     // Keyed by the tag as it was spelled in the document, so a rule that
     // never fired is visible by its absence — it probably names a tag the
     // dataset does not carry, or one that sits in a skipped field.
-    'added_tags': _topCounts(added),
-    'removed_tags': _topCounts(removed),
-    'renamed_tags': _topCounts(renamed),
+    'added_tags': topTagCounts(added),
+    'removed_tags': topTagCounts(removed),
+    'renamed_tags': topTagCounts(renamed),
     if (fieldsCreated > 0) 'fields_created': fieldsCreated,
     if (failures.isNotEmpty) ...{
       'failed_images': failures.length,
@@ -527,11 +527,4 @@ Future<AgentToolResult> _edit(
       'failures_truncated': failures.length > _failureSample,
     },
   });
-}
-
-/// The busiest rules first, capped: an audit trail, not a full index.
-Map<String, int> _topCounts(Map<String, int> counts, {int limit = 60}) {
-  final entries = counts.entries.toList()
-    ..sort((a, b) => b.value.compareTo(a.value));
-  return {for (final e in entries.take(limit)) e.key: e.value};
 }

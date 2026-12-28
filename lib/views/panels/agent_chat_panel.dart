@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/prompt_preset.dart';
 import '../../state/agent_chat_state.dart';
+import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../dialogs/character_sheet_dialog.dart';
 import '../dialogs/settings_dialog.dart';
@@ -149,13 +150,18 @@ class _AgentChatPanelState extends State<AgentChatPanel> {
     final semantic = context.semantic;
     final scheme = Theme.of(context).colorScheme;
     final chat = context.watch<AgentChatState>();
+    // Settings can add the first backend or remove the last one without
+    // changing the conversation.
+    final hasProfile = context.select(
+      (AppState app) => app.activeLlmProfile != null,
+    );
     _autoScroll(chat);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: chat.hasProfile || chat.entries.isNotEmpty
+          child: hasProfile || chat.entries.isNotEmpty
               // markdown_widget still builds on the SDK's
               // package:flutter/material.dart: its SelectionArea asks for the
               // legacy MaterialLocalizations and its list bullets read the
@@ -238,7 +244,7 @@ class _AgentChatPanelState extends State<AgentChatPanel> {
         AgentInputRow(
           controller: _input,
           focusNode: _inputFocus,
-          enabled: chat.hasProfile && !chat.busy,
+          enabled: hasProfile && !chat.busy,
           onSend: () => _send(chat),
           onExpand: _openComposer,
           onPickPreset: _insertPreset,

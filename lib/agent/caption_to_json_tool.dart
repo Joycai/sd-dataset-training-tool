@@ -58,7 +58,8 @@ AgentTool buildConvertCaptionsToJsonTool(
               'Anima Tag sources only: the declared "string" field that '
               'receives each caption\'s trailing natural-language '
               'sentence (e.g. "nl"). Images without one get "". Leave '
-              'it unset to drop the descriptions instead.',
+              'it unset to drop the descriptions instead. This field '
+              'cannot receive tags through assign.',
         },
         'fields': {
           'type': 'array',
@@ -264,9 +265,6 @@ AgentTool buildConvertCaptionsToJsonTool(
           'different value per image',
         );
       }
-      if (nlField == unassignedField) {
-        return toolError('nl_field "$nlField" cannot also be unassigned_field');
-      }
     }
 
     final rawAssign = args['assign'] ?? const <String, dynamic>{};
@@ -285,6 +283,12 @@ AgentTool buildConvertCaptionsToJsonTool(
       if (!fieldKinds.containsKey(field)) {
         return toolError(
           'assign: "$tag" → "$field", which is not a declared field',
+        );
+      }
+      if (field == nlField) {
+        return toolError(
+          'assign: "$tag" cannot go to nl_field "$field", which is '
+          'reserved for the description',
         );
       }
       if (constants.containsKey(field)) {
@@ -357,7 +361,6 @@ AgentTool buildConvertCaptionsToJsonTool(
         skippedUncaptioned++;
         continue;
       }
-      if (sourceNl != null && nlField == null) droppedDescriptions++;
 
       final targetPath = captionVariantPath(f.path, target);
       var before = '';
@@ -399,7 +402,6 @@ AgentTool buildConvertCaptionsToJsonTool(
       for (final field in fieldKinds.entries) {
         if (field.key == nlField) {
           out[field.key] = sourceNl ?? '';
-          if (sourceNl != null) carriedDescriptions++;
           continue;
         }
         if (constants.containsKey(field.key)) {
@@ -423,6 +425,9 @@ AgentTool buildConvertCaptionsToJsonTool(
         continue;
       }
       written++;
+      if (sourceNl != null) {
+        nlField == null ? droppedDescriptions++ : carriedDescriptions++;
+      }
       edits.add(
         CaptionEdit(
           imagePath: f.path,
