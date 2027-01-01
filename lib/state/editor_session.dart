@@ -42,6 +42,9 @@ class EditorSession extends ChangeNotifier {
 
   String? _anchorTag;
   SaveState _saveState = SaveState.clean;
+  // Read errors also use SaveState.error, but have no edits to protect.
+  bool _writeFailed = false;
+  bool _missingCaption = false;
   DateTime? _lastSavedAt;
   String? _lastError;
   int? _imageWidth;
@@ -64,12 +67,23 @@ class EditorSession extends ChangeNotifier {
   String get captionPath => _captionPath;
   List<String> get tags => _tags;
   SaveState get saveState => _saveState;
+  bool get hasFailedWrite => _writeFailed;
+  bool get hasFailedRead => _saveState == SaveState.error && !_writeFailed;
   DateTime? get lastSavedAt => _lastSavedAt;
   String? get lastError => _lastError;
   int? get imageWidth => _imageWidth;
   int? get imageHeight => _imageHeight;
   int? get imageBytes => _imageBytes;
   bool get hasImage => _image != null;
+
+  /// Snapshot for asynchronous edits. A reload invalidates outstanding work
+  /// even when the user leaves and returns to exactly the same caption.
+  ({int generation, String? imagePath, String captionPath}) get captionTarget =>
+      (
+        generation: _loadGeneration,
+        imagePath: _image?.path,
+        captionPath: _captionPath,
+      );
 
   /// The caption format of the loaded image's active type. The caption panel
   /// keys its tabs on this; the tag mutators below no-op for JSON, whose
@@ -113,31 +127,45 @@ class EditorSession extends ChangeNotifier {
   /// into sentence segments (split on `,`/`.` and their full-width forms,
   /// punctuation kept, joined back with spaces), JSON parses the string
   /// leaves for display and disables tag-level editing.
-  Future<void> load(
+  Future<bool> load(
     File imageFile,
     String captionExtension, {
     CaptionFormat format = CaptionFormat.tags,
+    bool Function()? isCurrent,
   }) async {
-    // Flush pending edits of the previous image before switching.
-    await flush();
-
-    _format = format;
+    // Invalidate old requests immediately, even while a save is in flight.
     final generation = ++_loadGeneration;
-    _editVersion++;
+    bool stale() => generation != _loadGeneration || isCurrent?.call() == false;
+    if (!await flush() || stale()) return false;
+    final version = _editVersion;
     final captionPath = captionPathOf(imageFile.path, captionExtension);
 
     String content = '';
+    var missing = false;
     String? error;
     int? bytes;
     try {
-      content = await _store.readCaption(captionPath) ?? '';
+      final loaded = await _store.readCaption(captionPath);
+      missing = loaded == null;
+      content = loaded ?? '';
       bytes = await _store.imageLength(imageFile.path);
     } catch (e) {
       error = e.toString();
     }
 
-    if (generation != _loadGeneration) return;
+    if (stale()) return false;
 
+    // The old caption remains editable while the new file is being read.
+    if (_editVersion != version) {
+      if (!await flush() || stale()) return false;
+      if (_captionPath == captionPath) {
+        content = captionController.text;
+        missing = _missingCaption;
+      }
+    }
+    _format = format;
+    _editVersion++;
+    _missingCaption = missing;
     _image = imageFile;
     _captionPath = captionPath;
     _imageBytes = bytes;
@@ -150,13 +178,23 @@ class EditorSession extends ChangeNotifier {
     // _anchorTag is deliberately kept: it re-activates on images that
     // contain the tag and lies dormant on those that don't.
     notifyListeners();
+    return true;
   }
 
-  Future<void> unload() async {
-    await flush();
-    _loadGeneration++;
+  Future<bool> unload({
+    bool Function()? isCurrent,
+    bool resetFormat = false,
+  }) async {
+    final generation = ++_loadGeneration;
+    if (!await flush() ||
+        generation != _loadGeneration ||
+        isCurrent?.call() == false) {
+      return false;
+    }
     _editVersion++;
     _image = null;
+    _missingCaption = false;
+    if (resetFormat) _format = CaptionFormat.tags;
     _captionPath = '';
     _imageWidth = null;
     _imageHeight = null;
@@ -167,6 +205,7 @@ class EditorSession extends ChangeNotifier {
     _lastError = null;
     _setText('');
     notifyListeners();
+    return true;
   }
 
   /// Reported by the preview once the image is decoded; the status bar shows
@@ -236,7 +275,7 @@ class EditorSession extends ChangeNotifier {
   /// Whether tag-level edits apply to this caption. JSON captions are
   /// edited as text (or via the assistant); a flat tag list cannot be
   /// serialized back into their document, so every mutator below bails.
-  bool get tagsEditable => _format != CaptionFormat.json;
+  bool get tagsEditable => !hasFailedRead && _format != CaptionFormat.json;
 
   /// Whether two identical parts mean the same thing twice. They do for
   /// tags — an image either carries `1girl` or it does not — so the tag
@@ -348,6 +387,22 @@ class EditorSession extends ChangeNotifier {
 
   // --- Saving ---------------------------------------------------------
 
+  // A background write becomes visible before the rest of the batch
+  // finishes. Never replace a live draft or an edit awaiting retry.
+  void acceptCaptionWrite(String path, String text) {
+    if (path != _captionPath ||
+        (_saveState != SaveState.clean && _saveState != SaveState.saved)) {
+      return;
+    }
+    _missingCaption = false;
+    if (_lastText == text) return;
+    _editVersion++;
+    _setText(text);
+    _tags = _parseTags(text);
+    _saveState = SaveState.clean;
+    notifyListeners();
+  }
+
   Future<void>? _pendingSave;
 
   Future<void> save() async {
@@ -359,8 +414,13 @@ class EditorSession extends ChangeNotifier {
         return;
       }
     }
-    if (_saveState == SaveState.error && _image == null) return;
-    final pending = _save();
+    // A failed read leaves a placeholder, not a new blank document.
+    // A failed write, by contrast, still has recoverable edits to retry.
+    if (hasFailedRead) return;
+    final clean =
+        _saveState == SaveState.clean || _saveState == SaveState.saved;
+    if (clean && !_missingCaption) return;
+    final pending = _save(createOnly: clean);
     _pendingSave = pending;
     try {
       await pending;
@@ -374,7 +434,7 @@ class EditorSession extends ChangeNotifier {
     }
   }
 
-  Future<void> _save() async {
+  Future<void> _save({required bool createOnly}) async {
     if (_image == null || _captionPath.isEmpty) return;
     _autoSaveTimer?.cancel();
     final path = _captionPath;
@@ -383,12 +443,27 @@ class EditorSession extends ChangeNotifier {
     _saveState = SaveState.saving;
     notifyListeners();
     try {
-      await _store.writeCaption(path, text);
+      final existing = await _store.withCaptionWriter(path, () async {
+        if (createOnly) {
+          final current = await _store.readCaption(path);
+          if (current != null) return current;
+        }
+        await _store.writeCaption(path, text);
+        return null;
+      });
       if (path != _captionPath) return; // switched image mid-write
       if (_editVersion != version) {
         // Newer edits arrived while this write was in flight; keep dirty so
         // flush()/save() persists them instead of dropping them.
         _saveState = SaveState.dirty;
+        notifyListeners();
+        return;
+      }
+      _writeFailed = false;
+      _missingCaption = false;
+      if (existing != null) {
+        _saveState = SaveState.clean;
+        acceptCaptionWrite(path, existing);
         notifyListeners();
         return;
       }
@@ -398,23 +473,28 @@ class EditorSession extends ChangeNotifier {
       onSaved?.call(_image!.path, text);
     } catch (e) {
       if (path != _captionPath) return;
+      _writeFailed = true;
       _saveState = SaveState.error;
       _lastError = e.toString();
     }
     notifyListeners();
   }
 
-  /// Writes pending changes immediately (used before switching images and on
-  /// window-level shortcuts).
-  Future<void> flush() async {
-    while (_pendingSave != null || _saveState == SaveState.dirty) {
+  /// Returns false if the current edits could not be saved. A later attempt
+  /// retries a failed write, but never writes an unreadable, unedited file.
+  Future<bool> flush() async {
+    while (_pendingSave != null ||
+        _saveState == SaveState.dirty ||
+        _writeFailed) {
       if (_pendingSave != null) {
         await _pendingSave;
-      } else if (_saveState == SaveState.dirty) {
+      } else {
+        if (_image == null) return false;
         await save();
       }
-      if (_saveState == SaveState.error) break;
+      if (_saveState == SaveState.error) return false;
     }
+    return true;
   }
 
   // --- Internals ------------------------------------------------------
@@ -425,6 +505,10 @@ class EditorSession extends ChangeNotifier {
     // text edits should mark the session dirty and fan out rebuilds.
     final text = captionController.text;
     if (text == _lastText) return;
+    if (hasFailedRead) {
+      _setText(_lastText);
+      return;
+    }
     _lastText = text;
     _editVersion++;
     _tags = _parseTags(text);

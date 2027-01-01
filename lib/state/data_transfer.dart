@@ -196,10 +196,7 @@ class DataTransfer {
   ) {
     final overwrite = mode == DataImportMode.overwrite;
 
-    // An empty local field is not a value the user chose, so it is filled in
-    // even in merge mode. An empty *incoming* key never overwrites a local
-    // one: that is what a key-stripped export looks like, and losing the
-    // credential to a backup that never carried it would be the worst outcome.
+    // A missing field may be filled from the other side only where safe.
     String pick(String localValue, String incomingValue) {
       if (localValue.trim().isEmpty) return incomingValue;
       if (overwrite && incomingValue.trim().isNotEmpty) return incomingValue;
@@ -254,7 +251,13 @@ class DataTransfer {
     }
 
     final baseUrl = pick(local.baseUrl, incoming.baseUrl);
-    final apiKey = pick(local.apiKey, incoming.apiKey);
+    // Match the credential to the chosen endpoint. A name match alone
+    // never authorizes sending a secret to the other provider.
+    final apiKey = LlmProvider.sameOrigin(local.baseUrl, incoming.baseUrl)
+        ? pick(local.apiKey, incoming.apiKey)
+        : baseUrl == local.baseUrl
+        ? local.apiKey
+        : incoming.apiKey;
     final kind = overwrite ? incoming.kind : local.kind;
     if (!changed &&
         baseUrl == local.baseUrl &&

@@ -20,6 +20,7 @@ class RowLimitedWrap extends StatefulWidget {
     super.key,
     required this.children,
     required this.overflowBuilder,
+    this.onHiddenChanged,
     this.maxRuns,
     this.spacing = 0,
     this.runSpacing = 0,
@@ -29,6 +30,10 @@ class RowLimitedWrap extends StatefulWidget {
 
   /// Builds the "+N more" affordance, shown only when something was cut.
   final Widget Function(BuildContext context, int hidden) overflowBuilder;
+
+  /// Reports changes from the initial zero after layout, including when
+  /// expanding or filtering makes all children visible again.
+  final ValueChanged<int>? onHiddenChanged;
 
   /// Rows to keep; null shows everything.
   final int? maxRuns;
@@ -45,6 +50,12 @@ class _RowLimitedWrapState extends State<RowLimitedWrap> {
   /// indicator alone, so a changed count rebuilds one small widget rather
   /// than the whole section.
   final ValueNotifier<int> _hidden = ValueNotifier(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _hidden.addListener(() => widget.onHiddenChanged?.call(_hidden.value));
+  }
 
   @override
   void dispose() {

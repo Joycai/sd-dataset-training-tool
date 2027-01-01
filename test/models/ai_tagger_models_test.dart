@@ -86,6 +86,52 @@ void main() {
   });
 
   group('AiInterrogateResponse', () {
+    test(
+      'empty results require evidence for every model and an explicit tag list',
+      () {
+        bool verified(
+          List<Object?> results, [
+          List<String> names = const ['a', 'b'],
+        ]) => AiInterrogateResponse.fromJson({
+          'Success': true,
+          'Result': results,
+        }).hasVerifiedEmptyPredictionFor(names);
+        const valid = {
+          'ModelName': 'a',
+          'Tags': [],
+          'FilteredByThreshold': true,
+        };
+        expect(verified([]), isFalse);
+        expect(verified([valid]), isFalse);
+        expect(verified([valid, valid]), isFalse);
+        expect(verified([valid, null], ['a']), isFalse);
+        expect(verified([valid], ['b']), isFalse);
+        expect(
+          verified([
+            valid,
+            {'ModelName': 'b', 'Tags': []},
+          ]),
+          isFalse,
+        );
+        expect(
+          verified(
+            [
+              {'ModelName': 'b', 'FilteredByThreshold': true},
+            ],
+            ['b'],
+          ),
+          isFalse,
+        );
+        expect(
+          verified([
+            valid,
+            {...valid, 'ModelName': 'b'},
+          ]),
+          isTrue,
+        );
+      },
+    );
+
     test('parses response and de-duplicates tags across models', () {
       final json =
           jsonDecode('''

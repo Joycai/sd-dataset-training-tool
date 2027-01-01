@@ -49,6 +49,7 @@ class LlmProviderProfile {
     this.effort = LlmEffort.defaultValue,
     this.reasoningDialect = LlmReasoningDialect.automatic,
     this.measuredContextWindow = 0,
+    this.measuredMaxOutput = 0,
     this.silentTruncation = false,
     this.pricing,
   });
@@ -85,6 +86,10 @@ class LlmProviderProfile {
   /// [LlmProvider.resolve]; not persisted here (the model config owns it).
   final int measuredContextWindow;
 
+  /// The endpoint's probed output limit, or 0 when unknown. Like the
+  /// context measurement this is persisted on the model configuration.
+  final int measuredMaxOutput;
+
   /// The probe caught this endpoint accepting an over-long prompt and
   /// quietly dropping part of it. When set, the session budgets against
   /// [measuredContextWindow] (if known) rather than the declared window, and
@@ -110,6 +115,7 @@ class LlmProviderProfile {
     LlmEffort? effort,
     LlmReasoningDialect? reasoningDialect,
     int? measuredContextWindow,
+    int? measuredMaxOutput,
     bool? silentTruncation,
     LlmPricing? pricing,
   }) => LlmProviderProfile(
@@ -126,6 +132,7 @@ class LlmProviderProfile {
     effort: effort ?? this.effort,
     reasoningDialect: reasoningDialect ?? this.reasoningDialect,
     measuredContextWindow: measuredContextWindow ?? this.measuredContextWindow,
+    measuredMaxOutput: measuredMaxOutput ?? this.measuredMaxOutput,
     silentTruncation: silentTruncation ?? this.silentTruncation,
     pricing: pricing ?? this.pricing,
   );
@@ -409,6 +416,22 @@ class LlmModelConfig {
 
 /// An endpoint plus its credentials, holding one or more models.
 class LlmProvider {
+  /// Secrets can only follow an endpoint edit or import within one HTTP origin.
+  static bool sameOrigin(String previous, String next) {
+    String? origin(String url) {
+      final uri = Uri.tryParse(url.trim());
+      if (uri == null ||
+          uri.host.isEmpty ||
+          (uri.scheme != 'https' && uri.scheme != 'http')) {
+        return null;
+      }
+      return uri.origin;
+    }
+
+    final original = origin(previous);
+    return original != null && original == origin(next);
+  }
+
   const LlmProvider({
     required this.id,
     required this.name,
@@ -458,6 +481,7 @@ class LlmProvider {
     effort: model.effort,
     reasoningDialect: model.reasoningDialect,
     measuredContextWindow: model.measuredContextWindow,
+    measuredMaxOutput: model.measuredMaxOutput,
     silentTruncation: model.silentTruncation,
     pricing: model.pricing,
   );

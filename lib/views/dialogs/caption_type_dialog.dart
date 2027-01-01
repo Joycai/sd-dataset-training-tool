@@ -163,7 +163,15 @@ class _CaptionTypesDialogState extends State<_CaptionTypesDialog> {
         ),
       );
     }
-    await widget.appState.updateCaptionTypes(types);
+    final saved = await widget.appState.updateCaptionTypes(types);
+    if (!mounted) return;
+    if (!saved) {
+      setState(() {
+        _error = l10n.saveFailed;
+        _errorId = null;
+      });
+      return;
+    }
     navigator.pop();
   }
 

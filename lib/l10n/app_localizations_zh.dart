@@ -110,7 +110,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get resetSettingsConfirmationTitle => '确认重置';
 
   @override
-  String get resetSettingsConfirmationContent => '您确定要将所有设置重置为默认值吗？此操作无法撤销。';
+  String get resetSettingsConfirmationContent =>
+      '重置所有设置并清空常用标签库？程序会先保存待写入的字幕并关闭当前数据集。此操作无法撤销。';
 
   @override
   String get cancel => '取消';
@@ -280,6 +281,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get savingNow => '保存中';
+
+  @override
+  String get batchUnverifiedEmpty => '服务器未返回可验证的标签预测，已保留原标注。';
+
+  @override
+  String get captionReadFailed => '无法读取字幕。重新加载成功前无法编辑。';
+
+  @override
+  String get batchSharedCaption => '多张图片共用同一个字幕文件，已跳过该文件的自动写入。';
+
+  @override
+  String get undoConflictHint => '部分字幕已被修改，未覆盖这些文件。';
 
   @override
   String get saveFailed => '保存失败';
@@ -606,6 +619,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batchTagCancelling => '正在取消…';
+
+  @override
+  String get batchTagInvalidated => '数据集重新扫描，批量任务已中断';
+
+  @override
+  String get batchTagCancelled => '批量任务已取消';
 
   @override
   String get batchTagDoneTitle => '批量打标完成';
@@ -1105,6 +1124,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiGroupNewGroupBadge => '新建';
 
   @override
+  String aiGroupSkippedContext(int count) {
+    return '因回复空间不足，已跳过 $count 个标签。请缩短释义，或使用上下文窗口更大、输出上限更高的模型。';
+  }
+
+  @override
   String get aiGroupEmpty => '模型没有给出可用的归组建议。';
 
   @override
@@ -1341,7 +1365,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get autoSaveDesc => '停止编辑 0.8 秒后自动写入 caption 文件';
 
   @override
-  String get resetDesc => '恢复默认值并清空常用标签库，不影响任何图片与 caption 文件';
+  String get resetDesc => '恢复默认设置，清空常用标签库并关闭当前数据集。';
 
   @override
   String get resetAction => '重置';
@@ -1983,7 +2007,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get llmApiKey => 'API Key';
 
   @override
-  String get llmApiKeyPlaintextNote => '以明文保存在本地设置中。';
+  String get llmApiKeyPlaintextNote => '以明文保存在本地设置中。更换协议、主机或端口会清除密钥。';
 
   @override
   String get llmModel => '模型';
@@ -2650,7 +2674,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get dataImportNoKeys => '这个文件不含 API 密钥，导入后需要重新填写。';
+  String get dataImportNoKeys => '此文件不含 API 密钥。仅保留同源地址的本地密钥。';
 
   @override
   String get dataImportMode => '遇到已存在的内容时';
@@ -2662,7 +2686,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dataImportModeOverwrite => '以文件为准';
 
   @override
-  String get dataImportModeHint => '两种方式都不会删除任何内容：导入只会新增或更新。';
+  String get dataImportModeHint =>
+      '同名服务的协议、主机或端口不同时，仅使用与所选地址匹配的密钥。覆盖后可能需要重新输入密钥。';
 
   @override
   String get dataImportConfirm => '导入';

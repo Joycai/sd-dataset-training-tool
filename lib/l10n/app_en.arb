@@ -33,7 +33,7 @@
   "captionTypePickerTooltip": "Switch caption type. The editor, batch edits and the AI assistant all read and write this type's caption files.",
   "resetSettings": "Reset Settings",
   "resetSettingsConfirmationTitle": "Confirm Reset",
-  "resetSettingsConfirmationContent": "Are you sure you want to reset all settings to their default values? This action cannot be undone.",
+  "resetSettingsConfirmationContent": "Reset settings and clear the tag library? Pending caption edits will be saved and the current dataset closed. This cannot be undone.",
   "cancel": "Cancel",
   "done": "Done",
   "confirm": "Confirm",
@@ -128,6 +128,10 @@
   },
   "unsavedChanges": "Unsaved changes",
   "savingNow": "Saving",
+  "batchUnverifiedEmpty": "The server returned no verified tag predictions. The existing caption was kept.",
+  "captionReadFailed": "Cannot read this caption. Editing is disabled until it can be reloaded.",
+  "batchSharedCaption": "Multiple images share this caption. Automatic writing was skipped.",
+  "undoConflictHint": "Some captions have changed. Those files were not overwritten.",
   "saveFailed": "Save failed",
   "captionHint": "Write the caption here, tags separated by commas",
   "captionHintProse": "Write the description here, in plain sentences",
@@ -298,6 +302,8 @@
   "batchTagHide": "Run in background",
   "batchTagCancel": "Cancel run",
   "batchTagCancelling": "Cancelling…",
+  "batchTagInvalidated": "Batch interrupted by a dataset rescan",
+  "batchTagCancelled": "Batch cancelled",
   "batchTagDoneTitle": "Batch tagging finished",
   "batchTagProseDoneTitle": "Batch AI description finished",
   "batchTagDoneSummary": "{completed} images processed: {changed} changed, {failed} failed.",
@@ -627,6 +633,12 @@
   },
   "aiGroupIgnoreAll": "Ignore all",
   "aiGroupNewGroupBadge": "new",
+  "aiGroupSkippedContext": "Skipped {count} tag(s) with too little room for a reply. Shorten the glosses or use a model with a larger context window or output limit.",
+  "@aiGroupSkippedContext": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "aiGroupEmpty": "The model had no usable suggestion for these tags.",
   "aiGroupNoReply": "The model returned nothing for {failed} of {total} batches. Its output-length limit is probably too low — raise \"max output tokens\" for this model in settings, then try again.",
   "@aiGroupNoReply": {
@@ -785,7 +797,7 @@
   "includeSubdirsDesc": "Recursively scan all folders inside the opened directory",
   "autoSaveTitle": "Auto-save",
   "autoSaveDesc": "Write the caption file 0.8 s after you stop editing",
-  "resetDesc": "Restore defaults and clear the tag library. Images and caption files are not touched.",
+  "resetDesc": "Restore defaults, clear the tag library and close the current dataset.",
   "resetAction": "Reset",
 
   "accentTitle": "Theme Color",
@@ -1085,7 +1097,7 @@
   "llmKindAnthropic": "Anthropic",
   "llmBaseUrl": "Base URL",
   "llmApiKey": "API Key",
-  "llmApiKeyPlaintextNote": "Stored as plain text in local settings.",
+  "llmApiKeyPlaintextNote": "Stored as plain text in local settings. Changing the scheme, host or port clears the key.",
   "llmModel": "Model",
   "llmContextWindow": "Context window",
   "llmMaxOutput": "Max output",
@@ -1526,11 +1538,11 @@
       "date": { "type": "String" }
     }
   },
-  "dataImportNoKeys": "This export carries no API keys — you will have to enter them again.",
+  "dataImportNoKeys": "This file contains no API keys. Local keys are retained only for the same origin.",
   "dataImportMode": "When something already exists",
   "dataImportModeMerge": "Keep what is here",
   "dataImportModeOverwrite": "Use the file's version",
-  "dataImportModeHint": "Neither choice deletes anything: an import only adds or updates.",
+  "dataImportModeHint": "If provider addresses differ in scheme, host or port, only the key belonging to the chosen address is used. You may need to enter it again.",
   "dataImportConfirm": "Import",
   "dataImportDoneTitle": "Import finished",
   "dataImportNothingChanged": "Everything in the file was already here.",

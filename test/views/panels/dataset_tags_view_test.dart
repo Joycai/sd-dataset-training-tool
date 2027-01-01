@@ -106,6 +106,33 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'a cancelled insertion leaves the filter and next replacement draft intact',
+    (tester) async {
+      await openDatasetTab(tester);
+      dataset.setTagFilter('alpha', exclude: false);
+      await tester.pumpAndSettle();
+      for (final mode in ['Insert before', 'Insert after']) {
+        await rightClick(tester, find.text('beta'));
+        await tester.tap(find.text('Replace / append…'));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField).last;
+        expect(tester.widget<TextField>(field).controller!.text, 'beta');
+        await tester.tap(find.text(mode));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+        await tester.enterText(field, 'draft');
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Gallery filter'), findsOneWidget);
+        expect(dataset.visibleFiles.map((file) => p.basename(file.path)), [
+          '001.png',
+        ]);
+        expect(ops.canUndo, isFalse);
+      }
+    },
+  );
+
   testWidgets('dataset tab lists tags with counts', (tester) async {
     await openDatasetTab(tester);
 
@@ -285,6 +312,29 @@ void main() {
   // The disk effects of delete/replace/undo are covered by tag_ops_test.dart;
   // the widget tests stay UI-only because TagOps does real file IO, which can
   // never complete inside the widget test's fake-async zone.
+  testWidgets('a refused delete keeps the active gallery filter', (
+    tester,
+  ) async {
+    await openDatasetTab(tester);
+    dataset.setTagFilter('alpha', exclude: false);
+    ops.beforeMutate = () async {
+      throw const RewriteFailure(captionPath: '001.txt', error: 'save failed');
+    };
+    await tester.pumpAndSettle();
+    await rightClick(tester, find.text('alpha').last);
+    await tester.tap(find.text('Delete from all images'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete (1)'));
+    await tester.pumpAndSettle();
+
+    expect(dataset.visibleFiles.map((file) => p.basename(file.path)), [
+      '001.png',
+    ]);
+    expect(find.text('Gallery filter'), findsOneWidget);
+    expect(ops.canUndo, isFalse);
+    expect(dataset.datasetTags.map((t) => t.tag), contains('alpha'));
+  });
+
   testWidgets('global delete shows a confirmation with the image count', (
     tester,
   ) async {

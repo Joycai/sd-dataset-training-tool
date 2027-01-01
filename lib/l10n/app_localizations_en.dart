@@ -117,7 +117,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resetSettingsConfirmationContent =>
-      'Are you sure you want to reset all settings to their default values? This action cannot be undone.';
+      'Reset settings and clear the tag library? Pending caption edits will be saved and the current dataset closed. This cannot be undone.';
 
   @override
   String get cancel => 'Cancel';
@@ -290,6 +290,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get savingNow => 'Saving';
+
+  @override
+  String get batchUnverifiedEmpty =>
+      'The server returned no verified tag predictions. The existing caption was kept.';
+
+  @override
+  String get captionReadFailed =>
+      'Cannot read this caption. Editing is disabled until it can be reloaded.';
+
+  @override
+  String get batchSharedCaption =>
+      'Multiple images share this caption. Automatic writing was skipped.';
+
+  @override
+  String get undoConflictHint =>
+      'Some captions have changed. Those files were not overwritten.';
 
   @override
   String get saveFailed => 'Save failed';
@@ -635,6 +651,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get batchTagCancelling => 'Cancelling…';
+
+  @override
+  String get batchTagInvalidated => 'Batch interrupted by a dataset rescan';
+
+  @override
+  String get batchTagCancelled => 'Batch cancelled';
 
   @override
   String get batchTagDoneTitle => 'Batch tagging finished';
@@ -1141,6 +1163,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aiGroupNewGroupBadge => 'new';
 
   @override
+  String aiGroupSkippedContext(int count) {
+    return 'Skipped $count tag(s) with too little room for a reply. Shorten the glosses or use a model with a larger context window or output limit.';
+  }
+
+  @override
   String get aiGroupEmpty =>
       'The model had no usable suggestion for these tags.';
 
@@ -1383,7 +1410,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resetDesc =>
-      'Restore defaults and clear the tag library. Images and caption files are not touched.';
+      'Restore defaults, clear the tag library and close the current dataset.';
 
   @override
   String get resetAction => 'Reset';
@@ -2050,7 +2077,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get llmApiKeyPlaintextNote =>
-      'Stored as plain text in local settings.';
+      'Stored as plain text in local settings. Changing the scheme, host or port clears the key.';
 
   @override
   String get llmModel => 'Model';
@@ -2743,7 +2770,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dataImportNoKeys =>
-      'This export carries no API keys — you will have to enter them again.';
+      'This file contains no API keys. Local keys are retained only for the same origin.';
 
   @override
   String get dataImportMode => 'When something already exists';
@@ -2756,7 +2783,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dataImportModeHint =>
-      'Neither choice deletes anything: an import only adds or updates.';
+      'If provider addresses differ in scheme, host or port, only the key belonging to the chosen address is used. You may need to enter it again.';
 
   @override
   String get dataImportConfirm => 'Import';

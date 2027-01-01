@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dataset_training_tool/models/caption_type.dart';
 import 'package:dataset_training_tool/services/dataset_store.dart';
 import 'package:dataset_training_tool/state/dataset_state.dart';
 import 'package:dataset_training_tool/state/tag_ops.dart';
@@ -21,6 +23,9 @@ const _pngBytes = [
 class _FailingStore extends DatasetStore {
   _FailingStore();
 
+  Future<void> Function()? beforeWrite;
+  Future<void> Function()? afterWrite;
+
   final Set<String> unreadable = {};
   final Set<String> unwritable = {};
 
@@ -37,7 +42,9 @@ class _FailingStore extends DatasetStore {
     if (unwritable.contains(captionPath)) {
       throw FileSystemException('write refused', captionPath);
     }
-    return super.writeCaption(captionPath, text);
+    await beforeWrite?.call();
+    await super.writeCaption(captionPath, text);
+    await afterWrite?.call();
   }
 }
 
@@ -366,6 +373,162 @@ void main() {
       ops = TagOps(dataset: dataset);
     });
 
+    Future<void> switchToJson() => dataset.scan(
+      directoryPath: tempDir.path,
+      recursive: false,
+      captionExtension: '.json',
+      captionFormat: CaptionFormat.json,
+    );
+
+    test(
+      'a rejected scan retains committed partial edits in the old index',
+      () async {
+        final reports = <Set<String>>[];
+        ops.onCaptionsChanged = reports.add;
+        store.afterWrite = () async {
+          store.afterWrite = null;
+          await dataset.scan(
+            directoryPath: tempDir.path,
+            recursive: false,
+            captionExtension: '.json',
+            captionFormat: CaptionFormat.json,
+            beforeCommit: (_) async => false,
+          );
+        };
+        final result = await ops.addEverywhere('manual', label: 'add');
+        expect(result.changed, 1);
+        expect(await readCap('001'), 'a, b, c, manual');
+        expect(dataset.tagsOf(img('001')), ['a', 'b', 'c', 'manual']);
+        expect(reports.single, {img('001')});
+      },
+    );
+
+    test(
+      'undo while a staged scan is rejected restores the active index',
+      () async {
+        await ops.deleteEverywhere('b', label: 'delete');
+        final reports = <Set<String>>[];
+        ops.onCaptionsChanged = reports.add;
+        final staged = Completer<void>();
+        final commit = Completer<bool>();
+        final scan = dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.json',
+          captionFormat: CaptionFormat.json,
+          beforeCommit: (_) {
+            staged.complete();
+            return commit.future;
+          },
+        );
+        await staged.future;
+        expect((await ops.undo()).restored, 2);
+        commit.complete(false);
+        expect(await scan, isFalse);
+        expect(await readCap('001'), 'a, b, c');
+        expect(dataset.tagsOf(img('001')), ['a', 'b', 'c']);
+        expect(reports.single, {img('001'), img('002')});
+        expect(ops.canRedo, isTrue);
+      },
+    );
+
+    test('a type switch during flush cannot redirect a deletion', () async {
+      final json = File(p.join(tempDir.path, '001.json'));
+      const original = '{"caption":"b"}';
+      await json.writeAsString(original);
+      ops.beforeMutate = switchToJson;
+      final result = await ops.deleteEverywhere('b', label: 'delete');
+      expect(await json.readAsString(), original);
+      expect(await readCap('001'), 'a, b, c');
+      expect(result.failed, greaterThan(0));
+      expect(ops.canUndo, isFalse);
+    });
+
+    test(
+      'a rescan before commit stops replacement even on the same type',
+      () async {
+        store.beforeWrite = () => dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.txt',
+        );
+        final result = await ops.replaceEverywhere('b', 'x', label: 'replace');
+        expect(await readCap('001'), 'a, b, c');
+        expect(await readCap('002'), 'b,  c ,d');
+        expect(result.changed, 0);
+        expect(result.failed, greaterThan(0));
+        expect(ops.canUndo, isFalse);
+      },
+    );
+
+    test(
+      'a partial add stays undoable without touching the new JSON index',
+      () async {
+        final json = File(p.join(tempDir.path, '002.json'));
+        const original = '{"caption":"json"}';
+        await json.writeAsString(original);
+        final reports = <Set<String>>[];
+        ops.onCaptionsChanged = reports.add;
+        store.afterWrite = () async {
+          store.afterWrite = null;
+          await switchToJson();
+        };
+        final result = await ops.addEverywhere('manual', label: 'add');
+        expect(await json.readAsString(), original);
+        expect(File(p.join(tempDir.path, '003.json')).existsSync(), isFalse);
+        expect(await readCap('001'), 'a, b, c, manual');
+        expect(await readCap('002'), 'b,  c ,d');
+        expect(result.changed, 1);
+        expect(result.failed, greaterThan(0));
+        expect(dataset.tagsOf(img('001')), isEmpty);
+        expect(dataset.tagsOf(img('002')), ['json']);
+        expect(reports, isEmpty);
+        expect((await ops.undo()).restored, 1);
+        expect(await readCap('001'), 'a, b, c');
+        expect(dataset.tagsOf(img('001')), isEmpty);
+        expect(reports, isEmpty);
+        await dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.txt',
+        );
+        expect((await ops.addEverywhere('manual', label: 'retry')).changed, 3);
+        expect(await json.readAsString(), original);
+      },
+    );
+
+    test('a save preflight cannot redirect a single rewrite to JSON', () async {
+      ops.beforeMutate = switchToJson;
+      final result = await ops.rewriteOne(img('001'), 'manual', label: 'edit');
+      expect(result.failed, isTrue);
+      expect(await readCap('001'), 'a, b, c');
+      expect(File(p.join(tempDir.path, '001.json')).existsSync(), isFalse);
+      expect(ops.canUndo, isFalse);
+    });
+
+    test(
+      'undo keeps original paths but publishes only the final active type',
+      () async {
+        final json = File(p.join(tempDir.path, '001.json'));
+        const original = '{"caption":"json"}';
+        await json.writeAsString(original);
+        await ops.deleteEverywhere('b', label: 'delete');
+        final reports = <Set<String>>[];
+        ops.onCaptionsChanged = reports.add;
+        var writes = 0;
+        store.beforeWrite = () async {
+          if (++writes == 2) await switchToJson();
+        };
+        expect((await ops.undo()).restored, 2);
+        expect(await readCap('001'), 'a, b, c');
+        expect(await readCap('002'), 'b,  c ,d');
+        expect(await json.readAsString(), original);
+        expect(dataset.tagsOf(img('001')), ['json']);
+        expect(reports, isEmpty);
+        expect(ops.canRedo, isTrue);
+      },
+    );
+
     test('rewriteOne reports a failed write and records nothing', () async {
       store.unwritable.add(cap('001'));
       final result = await ops.rewriteOne(img('001'), 'x', label: 'edit');
@@ -404,19 +567,7 @@ void main() {
     test('undo stack evicts oldest operations past maxHistory', () async {
       final capped = TagOps(dataset: dataset, maxHistory: 2);
       for (var i = 0; i < 4; i++) {
-        capped.pushOperation(
-          TagOperation(
-            label: 'op-$i',
-            edits: [
-              CaptionEdit(
-                imagePath: img('001'),
-                captionPath: cap('001'),
-                before: 'b$i',
-                after: 'a$i',
-              ),
-            ],
-          ),
-        );
+        await capped.rewriteOne(img('001'), 'a$i', label: 'op-$i');
       }
       expect(capped.undoLabel, 'op-3');
       // Only 2 operations remain in the stack; verify after clearing.

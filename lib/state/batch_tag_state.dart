@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../models/ai_tagger_models.dart';
 import '../models/caption_type.dart';
 import '../models/merge_rules.dart';
+import '../models/operation_context.dart';
 import '../services/ai_tagger_service.dart';
 import '../services/settings_service.dart';
 import '../utils/tag_text.dart';
@@ -115,6 +116,9 @@ List<String>? mergeBatchTags({
   return listEquals(next, current) ? null : next;
 }
 
+/// Why an accepted batch ended before processing all requested files.
+enum BatchStopReason { cancelled, rescanned }
+
 /// Runs a whole-dataset AI tagging pass: interrogates every target image
 /// sequentially (the server holds a global interrogation lock), merges the
 /// predictions into each caption file per [BatchTagConfig], and reports the
@@ -130,6 +134,7 @@ class BatchTagState extends ChangeNotifier {
     AiTaggerService? service,
     this.beforeMutate,
     this.mutationBusy,
+    this.tagOps,
     this.onOperation,
     this.onCaptionsChanged,
   }) : _settings = settings,
@@ -137,13 +142,18 @@ class BatchTagState extends ChangeNotifier {
 
   final DatasetState dataset;
   final bool Function()? mutationBusy;
+
+  /// Reserve the same writer as manual edits and history replay, including
+  /// the interval between the first disk write and recording the whole run.
+  final TagOps? tagOps;
   final AiTaggerState ai;
   final SettingsService _settings;
   final AiTaggerService _service;
 
   /// Awaited before any disk mutation; the workbench flushes the editor
   /// session here so pending edits are not silently overwritten.
-  Future<void> Function()? beforeMutate;
+  /// A failed flush returns false and prevents the entire rewrite.
+  Future<bool> Function()? beforeMutate;
 
   /// Receives the finished run as one operation for the undo history.
   void Function(TagOperation op)? onOperation;
@@ -184,6 +194,11 @@ class BatchTagState extends ChangeNotifier {
   }
 
   // --- Run progress ----------------------------------------------------
+
+  BatchStopReason? _stopReason;
+  BatchStopReason? get stopReason => _stopReason;
+  BatchTagMode? _runMode;
+  BatchTagMode get runMode => _runMode ?? effectiveMode;
 
   bool _running = false;
   bool _cancelRequested = false;
@@ -322,9 +337,9 @@ class BatchTagState extends ChangeNotifier {
   }
 
   /// Interrogates and rewrites [files] sequentially. Returns false when a run
-  /// is already active, [files] is empty, no model is selected, or the active
-  /// caption type rules the run out (see below) — the last case leaves the
-  /// reason in [lastError].
+  /// or scan is already active, the editor cannot flush, [files] is empty,
+  /// no model is selected, or the active caption type rules the run out.
+  /// A failed flush or incompatible caption type leaves a [lastError].
   ///
   /// [operationLabel] is the localized undo-history label for this run. This
   /// state has no [AppLocalizations] of its own, so every other string a run
@@ -334,14 +349,23 @@ class BatchTagState extends ChangeNotifier {
     required List<File> files,
     required String operationLabel,
     String? emptyDescriptionMessage,
+    String? unverifiedEmptyMessage,
+    String sharedCaptionMessage = 'Multiple images share this caption.',
+    String? saveFailedMessage,
     String? unsupportedFormatMessage,
     String? wrongModelMessage,
   }) async {
-    if (_running || files.isEmpty || (mutationBusy?.call() ?? false)) {
+    if (_running ||
+        dataset.isLoading ||
+        files.isEmpty ||
+        (mutationBusy?.call() ?? false)) {
       return false;
     }
     final model = ai.modelName;
     if (model == null) return false;
+    // A background batch must not send the remaining images to a server
+    // selected later, even if the change happens during the threshold probe.
+    final serverUrl = ai.serverUrl;
     // The dialog shows the refusal for an unsupported caption type and never
     // offers a start button; this is the backstop.
     if (!batchSupported) {
@@ -352,7 +376,18 @@ class BatchTagState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    final describeRun = describing;
+    // A scan invalidates this run even if it switches back to the same
+    // extension. DatasetStore checks this guard again before the atomic rename.
+    final generation = dataset.generation;
+    final extension = dataset.captionExtension;
+    final format = dataset.captionFormat;
+    bool stale() => dataset.generation != generation;
+    final parent = OperationContext.current;
+    final writes = OperationContext(
+      cancelled: stale,
+      invalidReason: () => parent?.reason,
+    );
+    final describeRun = format == CaptionFormat.prose;
     // The model has to match the caption type in both directions: a booru
     // tagger's answer lands in a prose caption as sentences, and a caption
     // model's answer lands in a tag caption as one sentence that the next
@@ -378,18 +413,46 @@ class BatchTagState extends ChangeNotifier {
       return false;
     }
 
-    // Character-sheet mode needs a number for the ordinary threshold, because
-    // it asks the server for tags *below* it and then draws the line itself.
-    // Every other mode can leave it null and let the server decide.
-    double? requestThreshold = ai.threshold;
-    var mainThreshold = ai.threshold ?? kFallbackThreshold;
-    if (runConfig.mode == BatchTagMode.characterSheet) {
-      mainThreshold = ai.threshold ?? await _resolveModelThreshold(model);
-      requestThreshold = runConfig.evidenceThreshold < mainThreshold
-          ? runConfig.evidenceThreshold
-          : mainThreshold;
+    final ops = tagOps;
+    Future<bool> execute() => _runBatch(
+      files: files,
+      operationLabel: operationLabel,
+      model: model,
+      serverUrl: serverUrl,
+      format: format,
+      extension: extension,
+      stale: stale,
+      writes: writes,
+      runConfig: runConfig,
+      sharedCaptionMessage: sharedCaptionMessage,
+      saveFailedMessage: saveFailedMessage,
+      emptyDescriptionMessage: emptyDescriptionMessage,
+      unverifiedEmptyMessage: unverifiedEmptyMessage,
+    );
+    if (ops == null || runConfig.mode == BatchTagMode.recognizeOnly) {
+      return execute();
     }
+    return await ops.runExclusive(execute) ?? false;
+  }
 
+  Future<bool> _runBatch({
+    required List<File> files,
+    required String operationLabel,
+    required String model,
+    required String serverUrl,
+    required CaptionFormat format,
+    required String extension,
+    required bool Function() stale,
+    required OperationContext writes,
+    required BatchTagConfig runConfig,
+    required String sharedCaptionMessage,
+    required String? saveFailedMessage,
+    required String? emptyDescriptionMessage,
+    required String? unverifiedEmptyMessage,
+  }) async {
+    final describeRun = format == CaptionFormat.prose;
+    _stopReason = null;
+    _runMode = runConfig.mode;
     _running = true;
     _cancelRequested = false;
     _total = files.length;
@@ -402,16 +465,47 @@ class BatchTagState extends ChangeNotifier {
     final recognizeOnly = runConfig.mode == BatchTagMode.recognizeOnly;
     final edits = <CaptionEdit>[];
     try {
+      // Character-sheet mode needs a number for the ordinary threshold, because
+      // it asks the server for tags *below* it and then draws the line itself.
+      // Every other mode can leave it null and let the server decide.
+      double? requestThreshold = ai.threshold;
+      var mainThreshold = ai.threshold ?? kFallbackThreshold;
+      if (runConfig.mode == BatchTagMode.characterSheet) {
+        mainThreshold =
+            ai.threshold ?? await _resolveModelThreshold(serverUrl, model);
+        requestThreshold = runConfig.evidenceThreshold < mainThreshold
+            ? runConfig.evidenceThreshold
+            : mainThreshold;
+      }
+
+      if (stale() || _cancelRequested) return true;
       // Recognize-only never writes to disk, so pending editor changes are
       // not at risk and don't need flushing.
-      if (!recognizeOnly) await beforeMutate?.call();
+      if (!recognizeOnly && await beforeMutate?.call() == false) {
+        _lastError = saveFailedMessage ?? 'Save failed';
+        return false;
+      }
+      // Distinct images with a common stem have only one sidecar. Neither
+      // prediction should silently win based on traversal order.
+      final shared = <String>{};
+      if (!recognizeOnly) {
+        final seen = <String>{};
+        for (final file in files) {
+          final path = captionPathOf(file.path, extension);
+          if (!seen.add(path)) shared.add(path);
+        }
+      }
       for (final file in files) {
-        if (_cancelRequested) break;
+        if (_cancelRequested || stale()) break;
         _currentPath = file.path;
         notifyListeners();
         try {
+          final captionPath = captionPathOf(file.path, extension);
+          if (shared.contains(captionPath)) {
+            throw AiTaggerException('$sharedCaptionMessage $captionPath');
+          }
           final resp = await _service.interrogateImageFile(
-            ai.serverUrl,
+            serverUrl,
             file,
             models: [
               // Caption models have no threshold to filter by; sending the
@@ -425,6 +519,7 @@ class BatchTagState extends ChangeNotifier {
                 ),
             ],
           );
+          if (stale()) break;
           if (describeRun) {
             final description = resp.description.trim();
             // Overwriting a caption with an empty answer would erase it, and
@@ -435,13 +530,24 @@ class BatchTagState extends ChangeNotifier {
                 emptyDescriptionMessage ?? 'The model returned no description.',
               );
             }
-            final edit = await _applyDescription(
-              file.path,
-              description,
-              runConfig,
+            final edit = await writes.run(
+              () => dataset.store.withCaptionWriter(
+                captionPath,
+                () => _applyDescription(
+                  file.path,
+                  captionPath,
+                  description,
+                  runConfig,
+                ),
+              ),
             );
             if (edit != null) {
               edits.add(edit);
+              dataset.queueCaptionWrite(
+                edit.captionPath,
+                edit.after,
+                onCaptionsChanged,
+              );
               _changed++;
             }
           } else if (recognizeOnly) {
@@ -449,18 +555,34 @@ class BatchTagState extends ChangeNotifier {
             ai.storeResult(file.path, resp);
             _changed++;
           } else {
-            final edit = await _applyToCaption(
-              file.path,
-              _normalizePredictions(resp),
-              runConfig,
-              mainThreshold,
+            final edit = await writes.run(
+              () => dataset.store.withCaptionWriter(
+                captionPath,
+                () => _applyToCaption(
+                  file.path,
+                  captionPath,
+                  format,
+                  _normalizePredictions(resp),
+                  resp.hasVerifiedEmptyPredictionFor([model]) ||
+                      resp.allTags.any((t) => t.trim().isNotEmpty),
+                  unverifiedEmptyMessage,
+                  runConfig,
+                  mainThreshold,
+                ),
+              ),
             );
             if (edit != null) {
               edits.add(edit);
+              dataset.queueCaptionWrite(
+                edit.captionPath,
+                edit.after,
+                onCaptionsChanged,
+              );
               _changed++;
             }
           }
         } catch (e) {
+          if (stale()) break;
           _failed++;
           _lastError = e is AiTaggerException ? e.message : e.toString();
         }
@@ -468,21 +590,27 @@ class BatchTagState extends ChangeNotifier {
         notifyListeners();
       }
       // Even a partial (cancelled) recognize run is reviewable.
-      if (recognizeOnly && _changed > 0) ai.enterCompareMode();
+      if (!stale() && recognizeOnly && _changed > 0) ai.enterCompareMode();
     } finally {
       if (edits.isNotEmpty) {
-        dataset.updateCaptionTexts({
-          for (final e in edits) e.imagePath: e.after,
-        });
-        onOperation?.call(TagOperation(label: operationLabel, edits: edits));
+        // A partial run still belongs in undo history, but its captions
+        // must not be published into a different index or editor.
+        final operation = TagOperation(label: operationLabel, edits: edits);
+        tagOps?.pushOperation(operation);
+        onOperation?.call(operation);
+      }
+      if (_completed < _total) {
+        if (stale()) {
+          _stopReason = BatchStopReason.rescanned;
+        } else if (_cancelRequested) {
+          _stopReason = BatchStopReason.cancelled;
+        }
       }
       _running = false;
       _cancelRequested = false;
       _currentPath = null;
       notifyListeners();
-      if (edits.isNotEmpty) {
-        onCaptionsChanged?.call({for (final e in edits) e.imagePath});
-      }
+      if (edits.isNotEmpty) dataset.publishCaptionWrites();
     }
     return true;
   }
@@ -499,10 +627,10 @@ class BatchTagState extends ChangeNotifier {
   /// same paragraph twice.
   Future<CaptionEdit?> _applyDescription(
     String imagePath,
+    String captionPath,
     String description,
     BatchTagConfig runConfig,
   ) async {
-    final captionPath = dataset.captionPathFor(imagePath);
     final before = await dataset.store.readCaption(captionPath) ?? '';
     final current = parseSentenceText(before);
     final described = parseSentenceText(description);
@@ -534,16 +662,19 @@ class BatchTagState extends ChangeNotifier {
   /// caption file counts as an empty one and is created on write.
   Future<CaptionEdit?> _applyToCaption(
     String imagePath,
+    String captionPath,
+    CaptionFormat format,
     List<ScoredTag> predicted,
+    bool hasPredictionEvidence,
+    String? unverifiedEmptyMessage,
     BatchTagConfig runConfig,
     double mainThreshold,
   ) async {
-    final captionPath = dataset.captionPathFor(imagePath);
     final before = await dataset.store.readCaption(captionPath) ?? '';
     // An Anima Tag caption's natural-language tail describes the image, not
     // the tagger's output: it is held aside so the merge below never sees it
     // as a tag, and restored unchanged afterwards.
-    final anima = dataset.captionFormat == CaptionFormat.animaTag;
+    final anima = format == CaptionFormat.animaTag;
     final split = anima
         ? splitAnimaParts(parseAnimaTagText(before))
         : (tags: parseTagText(before), nl: null);
@@ -563,6 +694,17 @@ class BatchTagState extends ChangeNotifier {
             config: runConfig,
           );
     if (next == null) return null;
+    // A legacy server may report an empty list after a partial model load.
+    // A real prediction filtered by user settings still has evidence.
+    if (!hasPredictionEvidence &&
+        predicted.isEmpty &&
+        current.isNotEmpty &&
+        !listEquals(current, next)) {
+      throw AiTaggerException(
+        unverifiedEmptyMessage ??
+            'Unverified empty prediction. Caption unchanged.',
+      );
+    }
     final after = joinCaptionText([
       ...next,
       if (split.nl != null) '$animaNlPrefix${split.nl}',
@@ -579,9 +721,9 @@ class BatchTagState extends ChangeNotifier {
   /// The model's own default threshold, for the one mode that has to know
   /// where the line is. Falls back to [kFallbackThreshold] when the server
   /// cannot say — a wrong-but-typical line beats refusing to run.
-  Future<double> _resolveModelThreshold(String model) async {
+  Future<double> _resolveModelThreshold(String serverUrl, String model) async {
     try {
-      final params = await _service.getModelParams(ai.serverUrl, model);
+      final params = await _service.getModelParams(serverUrl, model);
       return params.threshold ?? kFallbackThreshold;
     } catch (_) {
       return kFallbackThreshold;

@@ -46,6 +46,10 @@ class TagGroupSuggestion {
 /// user the first when the second happened is how this feature came to look
 /// like it silently did nothing.
 enum TagGroupBatchProblem {
+  /// Even a single tag and its gloss did not fit. The callback receives
+  /// the skipped tag, since no reply was requested.
+  contextExceeded,
+
   /// Neither a tool call nor any text came back. Almost always the output
   /// budget: a reasoning model spends `max_tokens` on thinking and never
   /// reaches the answer.
@@ -99,14 +103,50 @@ const AgentToolSpec _fileTagsTool = AgentToolSpec(
 /// more requests and makes a partial failure cost one batch.
 const int tagGroupBatchSize = 40;
 
-/// Output-token floor for this call.
+/// Preferred reasoning headroom, subject to model and context limits.
 ///
 /// The profile's own budget is tuned for chat turns and defaults to 4096,
 /// which a reasoning model can spend entirely on thinking — leaving an empty
 /// answer that used to be reported as "no suggestions". One batch's answer
-/// needs about a thousand tokens, so the floor is headroom for the thinking,
+/// needs about a thousand tokens, so this is headroom for the thinking,
 /// not for the answer.
-const int _minOutputTokens = 8192;
+const int _reasoningBudget = 8192;
+
+int _outputBudget(LlmProviderProfile profile, List<ChatMessage> messages) {
+  final window = profile.measuredContextWindow > 0
+      ? math.min(profile.contextWindow, profile.measuredContextWindow)
+      : profile.contextWindow;
+  // Approximate input conservatively at two UTF-8 bytes per token. Include
+  // the tool schema and reserve room for protocol framing across providers.
+  const framingTokens = 128;
+  final input = [
+    for (final message in messages) message.text,
+    _fileTagsTool.name,
+    _fileTagsTool.description,
+    jsonEncode(_fileTagsTool.parametersSchema),
+  ].join();
+  final remaining =
+      window - framingTokens - (utf8.encode(input).length + 1) ~/ 2;
+  if (remaining <= 0) return 0;
+  final preferred = math.max(profile.maxOutputTokens, _reasoningBudget);
+  final limit = profile.measuredMaxOutput;
+  return math.min(
+    remaining,
+    limit > 0 ? math.min(preferred, limit) : preferred,
+  );
+}
+
+// A positive budget can still be too small even for the arguments of
+// file_tags. Estimate one assignment per tag with a short category name,
+// using the same two-byte token estimate as the prompt.
+int _assignmentBudget(List<String> tags) {
+  final arguments = jsonEncode({
+    'assignments': [
+      for (final tag in tags) {'tag': tag, 'group': 'Category'},
+    ],
+  });
+  return (utf8.encode(arguments).length + 1) ~/ 2;
+}
 
 /// How long this call tolerates silence on the stream.
 ///
@@ -152,35 +192,62 @@ Future<List<TagGroupSuggestion>> suggestTagGroupsWithLlm({
   bool Function()? isCancelled,
 }) async {
   if (tags.isEmpty) return const [];
-  // Annotated, not inferred: both concrete clients implement two interfaces,
-  // so their least upper bound is no longer LlmClient.
+  if (batchSize <= 0) throw ArgumentError.value(batchSize, 'batchSize');
+
+  // Plan before sending so the progress log has a stable denominator even
+  // when an unusually long gloss forces just one batch to split.
+  // Retain only the ranges and budgets; avoid keeping a copy of the full
+  // category list for every planned request, especially for skipped tags.
+  final plan = <({List<String> tags, int budget})>[];
+  List<ChatMessage> messagesFor(List<String> batch) =>
+      _messages(batch, existingGroups, glosses, languageCode);
+  final hasRoom = _outputBudget(profile, messagesFor(const [])) > 0;
+  void fit(List<String> batch) {
+    final budget = hasRoom ? _outputBudget(profile, messagesFor(batch)) : 0;
+    final fits = budget > 0 && budget >= _assignmentBudget(batch);
+    if (!fits && batch.length > 1) {
+      final mid = batch.length ~/ 2;
+      fit(batch.sublist(0, mid));
+      fit(batch.sublist(mid));
+      return;
+    }
+    plan.add((tags: batch, budget: fits ? budget : 0));
+  }
+
+  for (var start = 0; start < tags.length; start += batchSize) {
+    fit(tags.sublist(start, math.min(start + batchSize, tags.length)));
+  }
+  final batches = plan.where((item) => item.budget > 0).length;
+  if (batches == 0 && onBatchProblem == null) {
+    throw LlmException(
+      'The model budget cannot fit the grouping prompt and a reply.',
+    );
+  }
   final LlmClient llm =
       client ?? createLlmClient(profile.kind, idleTimeout: _idleTimeout);
-  final budgeted = profile.copyWith(
-    maxOutputTokens: math.max(profile.maxOutputTokens, _minOutputTokens),
-  );
   final out = <TagGroupSuggestion>[];
-  final batches = (tags.length + batchSize - 1) ~/ batchSize;
+  var index = 0;
+  var done = 0;
   try {
-    for (var start = 0; start < tags.length; start += batchSize) {
+    for (final item in plan) {
       if (isCancelled?.call() ?? false) break;
-      final batch = tags.sublist(
-        start,
-        (start + batchSize).clamp(0, tags.length),
-      );
-      // Before the request, not after: a batch that is still in flight is
-      // exactly the state the user is staring at, and the one the old
-      // progress line could not describe.
-      onBatchStart?.call(start ~/ batchSize + 1, batches, batch.length);
+      final batch = item.tags;
+      done += batch.length;
+      if (item.budget == 0) {
+        onBatchProblem?.call(
+          TagGroupBatchProblem.contextExceeded,
+          batch.single,
+        );
+        onProgress?.call(done, tags.length);
+        continue;
+      }
+      index++;
+      onBatchStart?.call(index, batches, batch.length);
       final answer = await _ask(
         llm: llm,
-        profile: budgeted,
-        batch: batch,
-        existingGroups: existingGroups,
-        glosses: glosses,
-        languageCode: languageCode,
+        profile: profile.copyWith(maxOutputTokens: item.budget),
+        messages: messagesFor(batch),
       );
-      final index = start ~/ batchSize + 1;
       final decoded = _decodeItems(answer);
       if (decoded == null) {
         onBatchProblem?.call(answer.problem, answer.forDisplay);
@@ -189,10 +256,7 @@ Future<List<TagGroupSuggestion>> suggestTagGroupsWithLlm({
         out.addAll(placed);
         onBatchDone?.call(index, batches, placed.length);
       }
-      onProgress?.call(
-        (start + batch.length).clamp(0, tags.length),
-        tags.length,
-      );
+      onProgress?.call(done, tags.length);
     }
   } finally {
     // Only a client this call created: an injected one belongs to its owner.
@@ -240,13 +304,42 @@ class _Answer {
   }
 }
 
+List<ChatMessage> _messages(
+  List<String> batch,
+  List<String> existingGroups,
+  Map<String, String> glosses,
+  String languageCode,
+) => [
+  ChatMessage.system(
+    'You file danbooru image tags into categories for a tagging '
+    'workbench.\n'
+    'Report your answer by calling the ${_fileTagsTool.name} tool exactly '
+    'once. Do not write the assignments as prose or as a JSON code block '
+    '— only the tool call is read.\n'
+    'Rules:\n'
+    '- Reuse a category from the existing list whenever the tag plausibly '
+    'belongs there. Only invent a category when several tags in this '
+    'batch need it, and name it in the same language as the existing '
+    'ones (or in the target language below when the list is empty).\n'
+    '- Copy tags exactly as given, including underscores and escapes.\n'
+    '- Omit a tag entirely rather than guessing wildly.\n'
+    '- Keep the number of distinct categories small.\n'
+    '- Keep any thinking brief: the tool call is the deliverable and it '
+    'must fit in the output budget.',
+  ),
+  ChatMessage.user(
+    'Target language for new category names (IETF code): $languageCode\n'
+    'Existing categories: '
+    '${existingGroups.isEmpty ? '(none yet)' : existingGroups.join(', ')}\n'
+    'Tags:\n'
+    '${[for (final tag in batch) glosses[tag] == null ? '- $tag' : '- $tag  (${glosses[tag]})'].join('\n')}',
+  ),
+];
+
 Future<_Answer> _ask({
   required LlmClient llm,
   required LlmProviderProfile profile,
-  required List<String> batch,
-  required List<String> existingGroups,
-  required Map<String, String> glosses,
-  required String languageCode,
+  required List<ChatMessage> messages,
 }) async {
   final buffer = StringBuffer();
   final arguments = <String>[];
@@ -254,32 +347,7 @@ Future<_Answer> _ask({
   final stream = llm.chat(
     profile: profile,
     tools: const [_fileTagsTool],
-    messages: [
-      ChatMessage.system(
-        'You file danbooru image tags into categories for a tagging '
-        'workbench.\n'
-        'Report your answer by calling the ${_fileTagsTool.name} tool exactly '
-        'once. Do not write the assignments as prose or as a JSON code block '
-        '— only the tool call is read.\n'
-        'Rules:\n'
-        '- Reuse a category from the existing list whenever the tag plausibly '
-        'belongs there. Only invent a category when several tags in this '
-        'batch need it, and name it in the same language as the existing '
-        'ones (or in the target language below when the list is empty).\n'
-        '- Copy tags exactly as given, including underscores and escapes.\n'
-        '- Omit a tag entirely rather than guessing wildly.\n'
-        '- Keep the number of distinct categories small.\n'
-        '- Keep any thinking brief: the tool call is the deliverable and it '
-        'must fit in the output budget.',
-      ),
-      ChatMessage.user(
-        'Target language for new category names (IETF code): $languageCode\n'
-        'Existing categories: '
-        '${existingGroups.isEmpty ? '(none yet)' : existingGroups.join(', ')}\n'
-        'Tags:\n'
-        '${[for (final tag in batch) glosses[tag] == null ? '- $tag' : '- $tag  (${glosses[tag]})'].join('\n')}',
-      ),
-    ],
+    messages: messages,
   );
   await for (final event in stream) {
     switch (event) {
