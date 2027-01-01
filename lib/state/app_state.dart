@@ -745,9 +745,23 @@ class AppState extends ChangeNotifier {
     await _settingsService.saveAutoSave(value);
   }
 
-  Future<void> resetSettings() async {
-    await _settingsService.resetSettings();
-    await loadSettings();
+  /// The workbench closes the active dataset before the directory and
+  /// caption preferences are cleared. A failed save must keep both intact.
+  Future<bool> Function()? beforeSettingsReset;
+  bool _resetting = false;
+
+  Future<bool> resetSettings() async {
+    if (_resetting) return false;
+    _resetting = true;
+    try {
+      if (await beforeSettingsReset?.call() == false) return false;
+      _pendingCaptionChoice = null;
+      await _settingsService.resetSettings();
+      await loadSettings();
+      return true;
+    } finally {
+      _resetting = false;
+    }
   }
 
   // --- Caption types ---
@@ -769,12 +783,18 @@ class AppState extends ChangeNotifier {
 
   /// The type the whole app currently reads and writes. An id pointing at a
   /// disabled or deleted type silently falls back to the default type.
-  CaptionType get activeCaptionType {
-    for (final t in _captionTypes) {
+  CaptionType get activeCaptionType => _activeTypeFor(_captionTypes);
+
+  CaptionType _activeTypeFor(List<CaptionType> types) {
+    for (final t in types) {
       if (t.id == _activeCaptionTypeId && t.enabled) return t;
     }
-    return _captionTypes.first;
+    return types.first;
   }
+
+  /// The workbench saves pending edits before the picker or settings change
+  /// the caption target. A refused switch must not reach preferences either.
+  Future<bool> Function(CaptionType next)? beforeCaptionTypeChange;
 
   /// Caption file suffix of the active type.
   String get captionExtension => activeCaptionType.extension;
@@ -782,19 +802,49 @@ class AppState extends ChangeNotifier {
   /// The active type's caption format (tags, JSON or prose).
   CaptionFormat get captionFormat => activeCaptionType.format;
 
-  Future<void> updateCaptionTypes(List<CaptionType> types) async {
-    _captionTypes = sanitizeCaptionTypes(types);
+  Future<bool> updateCaptionTypes(List<CaptionType> types) async {
+    if (_resetting) return false;
+    final sanitized = sanitizeCaptionTypes(types);
+    final next = _activeTypeFor(sanitized);
+    if ((_pendingCaptionChoice != null ||
+            next.extension != captionExtension ||
+            next.format != captionFormat) &&
+        !await _prepareCaptionChoice(next)) {
+      return false;
+    }
+    _captionTypes = sanitized;
     notifyListeners();
     await _settingsService.saveCaptionTypesJson(
       encodeCaptionTypes(_captionTypes),
     );
     // Mirror the default type into the legacy key for older builds.
     await _settingsService.saveCaptionExtension(_captionTypes.first.extension);
+    return true;
+  }
+
+  Object? _pendingCaptionChoice;
+
+  Future<bool> _prepareCaptionChoice(CaptionType next) async {
+    final choice = _pendingCaptionChoice = Object();
+    try {
+      final accepted = await beforeCaptionTypeChange?.call(next);
+      return accepted != false && _pendingCaptionChoice == choice;
+    } finally {
+      if (_pendingCaptionChoice == choice) _pendingCaptionChoice = null;
+    }
   }
 
   Future<void> setActiveCaptionType(String id) async {
-    if (_activeCaptionTypeId == id) return;
-    if (!_captionTypes.any((t) => t.id == id && t.enabled)) return;
+    // The picker still shows the old type while its successor is scanning.
+    // Selecting it again is a new request, not a no-op.
+    if (_resetting ||
+        (_activeCaptionTypeId == id && _pendingCaptionChoice == null)) {
+      return;
+    }
+    final next = _captionTypes
+        .where((t) => t.id == id && t.enabled)
+        .firstOrNull;
+    if (next == null || !await _prepareCaptionChoice(next)) return;
     _activeCaptionTypeId = id;
     notifyListeners();
     await _settingsService.saveActiveCaptionTypeId(

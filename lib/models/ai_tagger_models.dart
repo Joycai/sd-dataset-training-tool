@@ -220,13 +220,22 @@ class AiTag {
 
 /// The per-model block inside an interrogate response's `Result` array.
 class AiModelResult {
-  const AiModelResult({required this.modelName, this.tags = const []});
+  const AiModelResult({
+    required this.modelName,
+    this.tags = const [],
+    this.filteredByThreshold = false,
+  });
 
   final String modelName;
   final List<AiTag> tags;
+  final bool filteredByThreshold;
 
   factory AiModelResult.fromJson(Map<String, dynamic> json) => AiModelResult(
     modelName: (json['ModelName'] as String?) ?? '',
+    filteredByThreshold:
+        json['FilteredByThreshold'] == true &&
+        json['Tags'] is List &&
+        (json['Tags'] as List).isEmpty,
     tags: ((json['Tags'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(AiTag.fromJson)
@@ -246,15 +255,45 @@ class AiInterrogateResponse {
   final String errorMessage;
   final List<AiModelResult> results;
 
-  factory AiInterrogateResponse.fromJson(Map<String, dynamic> json) =>
-      AiInterrogateResponse(
-        success: (json['Success'] as bool?) ?? false,
-        errorMessage: (json['ErrorMessage'] as String?) ?? '',
-        results: ((json['Result'] as List?) ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map(AiModelResult.fromJson)
-            .toList(),
+  /// Older servers can report success even when no labels were loaded.
+  /// Require one explicitly filtered result per requested model, in the
+  /// order returned by the server's loop over the request.
+  bool hasVerifiedEmptyPredictionFor(List<String> requestedModels) {
+    if (!success ||
+        results.isEmpty ||
+        results.length != requestedModels.length) {
+      return false;
+    }
+    for (var i = 0; i < results.length; i++) {
+      final result = results[i];
+      if (result.modelName.trim().isEmpty ||
+          result.modelName != requestedModels[i] ||
+          result.tags.isNotEmpty ||
+          !result.filteredByThreshold) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  factory AiInterrogateResponse.fromJson(Map<String, dynamic> json) {
+    final blocks = json['Result'] ?? const [];
+    // Dropping malformed blocks would make a partial response look complete.
+    if (blocks is! List ||
+        blocks.any((block) => block is! Map<String, dynamic>)) {
+      return const AiInterrogateResponse(
+        errorMessage: 'Invalid model results.',
       );
+    }
+    return AiInterrogateResponse(
+      success: (json['Success'] as bool?) ?? false,
+      errorMessage: (json['ErrorMessage'] as String?) ?? '',
+      results: blocks
+          .cast<Map<String, dynamic>>()
+          .map(AiModelResult.fromJson)
+          .toList(),
+    );
+  }
 
   /// This response read as one natural-language description — what a caption
   /// model (JoyCaption, Florence2…) answers with. Same strings as [allTags];

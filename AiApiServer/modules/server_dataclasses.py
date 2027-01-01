@@ -88,6 +88,7 @@ class TagEntry:
 class InterrogateImageResult:
     ModelName: str
     Tags: List[TagEntry]
+    FilteredByThreshold: bool = field(default=False, metadata=config(exclude=lambda value: not value))
 
     def __init__(self):
         self.ModelName = ""

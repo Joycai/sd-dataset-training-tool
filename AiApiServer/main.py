@@ -1,22 +1,13 @@
+import io
+import logging
 import pathlib
+import traceback
 
 from flask import Flask, request
 from flask_restful import Resource, Api
-
-import logging
-import threading
-import tqdm
-import traceback
-import time
-import io
 from PIL import Image
-from concurrent import futures
-from modules import settings
-from modules import cmd_args
 
-from modules.translators.seed_x_translator import LANGUAGES
-
-import collections
+from modules import cmd_args, settings
 
 # Load persisted settings before importing models: importing models triggers
 # paths.initialize(), which reads settings.current.interrogator_model_dir.
@@ -25,11 +16,25 @@ settings.load()
 import models
 from modules import utilities
 from modules.image_processing import process_foreground
-from modules.server_dataclasses import *
+from modules.model_parameters import (
+    create_dict_from_additional_parameters, editors_params, extract_tag_ret,
+    get_model_base_info_list, taggers_params, translators_params,
+)
+from modules.model_runtime import ModelRuntime
+from modules.server_dataclasses import (
+    ConfigResponse, EditImageRequest, EditImageResponse, InterrogateImageRequest,
+    InterrogateImageResponse, InterrogateImageResult, ObjectDataType, TagEntry,
+    TranslateRequest, TranslateTextResponse,
+)
+from modules.translators.seed_x_translator import LANGUAGES
 
-INTERROGATOR_LOCK = threading.Lock()
+# All routes, including foreground processing, use a single shared device.
+_runtime = ModelRuntime(models)
+interrogate_image = _runtime.interrogate_image
+edit_image = _runtime.edit_image
+translate_text = _runtime.translate_text
+_unload_all_models_locked = _runtime.unload_all
 
-ACTIVE_INTERROGATOR = None
 ALLOW_VIDEO_DIR = None
 
 app = Flask(__name__)
@@ -49,159 +54,8 @@ def _validate_video_path(raw_bytes: bytes) -> str:
     return str(resolved)
 
 
-def _unload_all_models_locked():
-    global ACTIVE_INTERROGATOR
-    with INTERROGATOR_LOCK:
-        for model_map in (models.INTERROGATOR_MAP, models.EDITOR_MAP, models.TRANSLATOR_MAP):
-            for model_inst in model_map.values():
-                for _ in range(3):
-                    try:
-                        model_inst.stop()
-                        break
-                    except Exception:
-                        pass
-        ACTIVE_INTERROGATOR = None
-
-
 def _is_oom_error(exc: Exception) -> bool:
     return "out of memory" in str(exc).lower()
-
-
-def unload_other_models(active_name):
-    """Free VRAM from every loaded model except ``active_name``.
-
-    The interrogator, editor and translator maps share one
-    ``ACTIVE_INTERROGATOR`` slot, so switching between the three model types
-    must unload across *all* maps, not just within the one currently in use.
-    Otherwise, e.g. running a tagger and then an editor would leave the tagger
-    resident in VRAM even when SerializeVramUsage is requested.
-    """
-    for model_map in (models.INTERROGATOR_MAP, models.EDITOR_MAP, models.TRANSLATOR_MAP):
-        for model_name, model_inst in model_map.items():
-            if model_name != active_name:
-                model_inst.stop()
-
-
-def interrogate_image(network_name, data_object, data_type, net_params, skip_online, serialize_vram=False):
-    global ACTIVE_INTERROGATOR
-
-    with INTERROGATOR_LOCK:
-        if serialize_vram and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
-            print("Unloading interrogator %s" % (ACTIVE_INTERROGATOR,))
-
-            unload_other_models(network_name)
-
-        if serialize_vram and ACTIVE_INTERROGATOR != network_name:
-            print("Need to load network", network_name)
-
-        ACTIVE_INTERROGATOR = network_name
-        intg = models.INTERROGATOR_MAP[network_name]
-        intg.start(net_params, skip_online=skip_online)
-
-        tags = intg.predict(data_object, data_type)
-
-        return tags
-
-
-def edit_image(network_name, image_obj, net_params, skip_online, serialize_vram=False):
-    global ACTIVE_INTERROGATOR
-
-    with INTERROGATOR_LOCK:
-        if serialize_vram and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
-            print("Unloading editor %s" % (ACTIVE_INTERROGATOR,))
-
-            unload_other_models(network_name)
-
-        if serialize_vram and ACTIVE_INTERROGATOR != network_name:
-            print("Need to load network", network_name)
-
-        ACTIVE_INTERROGATOR = network_name
-        editor = models.EDITOR_MAP[network_name]
-        editor.start(net_params, skip_online=skip_online)
-
-        res_image = editor.predict(image_obj)
-
-        return res_image
-
-
-def translate_text(network_name, text, from_lang, to_lang, net_params, skip_online, serialize_vram=False):
-    global ACTIVE_INTERROGATOR
-
-    with INTERROGATOR_LOCK:
-        if serialize_vram and ACTIVE_INTERROGATOR and ACTIVE_INTERROGATOR != network_name:
-            print("Unloading editor %s" % (ACTIVE_INTERROGATOR,))
-
-            unload_other_models(network_name)
-
-        if serialize_vram and ACTIVE_INTERROGATOR != network_name:
-            print("Need to load network", network_name)
-
-        ACTIVE_INTERROGATOR = network_name
-        translator = models.TRANSLATOR_MAP[network_name]
-        translator.start(net_params, skip_online=skip_online)
-
-        translated_text = translator.translate(text, from_lang, to_lang)
-
-        return translated_text
-
-
-def extract_tag_ret(tags_in, threshold):
-    ret = {}
-
-    if isinstance(tags_in, dict):
-        for tag, probability in tags_in.items():
-            if probability > threshold:
-                ret[tag] = round(float(probability), 2)
-
-    elif isinstance(tags_in, (list, tuple)):
-        for tag in tags_in:
-            ret[tag] = 1
-
-    else:
-        raise RuntimeError("Tags must either be a list or a dict")
-
-    return ret
-
-
-def create_interrogator_parameter(key, value, type, comment):
-    return ModelAdditionalParameters(Key=key, Value=value, Type=type, Comment=comment)
-
-
-def create_dict_from_additional_parameters(param_list):
-    result = {}
-    for param in param_list:
-        if param.Type == "float1":
-            result[param.Key] = float(param.Value)
-        elif param.Type == "int":
-            result[param.Key] = int(param.Value)
-        elif param.Type == "string":
-            result[param.Key] = param.Value
-        elif param.Type == "list":
-            result[param.Key] = param.Value
-        elif param.Type == "bool":
-            result[param.Key] = param.Value.lower()
-    return result
-
-
-def get_model_base_info_list(model_map: dict, type_name: str = None):
-    result = []
-    for key, value in model_map.items():
-        if type_name is None or value.type == type_name:
-            mbi = ModelBaseInfo()
-            mbi.ModelName = key
-            mbi.SupportedVideo = value.video_supported
-            if value.repo_name != "":
-                mbi.RepositoryLink = "https://huggingface.co/" + value.repo_name
-            meta = models.MODEL_METADATA.get(key, {})
-            mbi.Category = models.MODEL_CATEGORIES.get(value.type, "caption")
-            mbi.Recommended = meta.get("recommended", False)
-            mbi.Uncensored = meta.get("uncensored", False)
-            mbi.Legacy = meta.get("legacy", False)
-            mbi.VramGB = float(meta.get("vram_gb", 0))
-            mbi.Description = meta.get("description", "")
-            mbi.Advice = meta.get("advice", "")
-            result.append(mbi)
-    return result
 
 
 # Get all model list
@@ -211,9 +65,6 @@ class GetConfig(Resource):
         result.Interrogators = get_model_base_info_list(models.INTERROGATOR_MAP)
         result.Editors = get_model_base_info_list(models.EDITOR_MAP)
         result.Translators = get_model_base_info_list(models.TRANSLATOR_MAP)
-        # result.Interrogators = list(models.INTERROGATOR_MAP.keys())
-        # result.Editors = list(models.EDITOR_MAP.keys())
-        # result.Translators = list(models.TRANSLATOR_MAP.keys())
         return result.to_dict(), 200
 
 
@@ -227,106 +78,6 @@ class ListModelsByType(Resource):
         result.Editors = get_model_base_info_list(models.EDITOR_MAP, model_type)
         result.Translators = get_model_base_info_list(models.TRANSLATOR_MAP, model_type)
         return result.to_dict(), 200
-
-
-def taggers_params(model_name):
-    result = ModelParamResponse()
-    if model_name not in models.INTERROGATOR_MAP:
-        result.ErrorMessage = "model not found!"
-        # print(result.err_mes)
-        return result
-    result.Success = True
-    int_instance = models.INTERROGATOR_MAP[model_name]
-    if int_instance.type == "wd":
-        result.Type = "wd"
-        result.Parameters.append(
-            create_interrogator_parameter("threshold", str(int_instance.threshold), "float1", ""))
-    elif int_instance.type == "florence2":
-        result.Type = "florence2"
-        result.Parameters.append(
-            create_interrogator_parameter("cmd", (",").join(int_instance.commands), "list", ""))
-        result.Parameters.append(create_interrogator_parameter("prompt", int_instance.defaultPrompt, "string", ""))
-        result.Parameters.append(
-            create_interrogator_parameter("split", "false", "bool", "Split lines with commas"))
-        result.Parameters.append(create_interrogator_parameter("Comment",
-                                                               "The \"prompt\" field is only used with the "
-                                                               "<CAPTION_TO_PHRASE_GROUNDING> command.",
-                                                               "label", ""))
-    elif int_instance.type == "moondream2":
-        result.Type = "moondream2"
-        result.Parameters.append(
-            create_interrogator_parameter("cmd", (",").join(int_instance.commands), "list", ""))
-        result.Parameters.append(create_interrogator_parameter("query", int_instance.defaultPrompt, "string", ""))
-        result.Parameters.append(
-            create_interrogator_parameter("split", "false", "bool", "Split lines with commas"))
-        result.Parameters.append(create_interrogator_parameter("Comment",
-                                                               "Only \"Short_caption\", \"Normal_caption\", \"Visual_query\"\n"
-                                                               "are used to create captions.\nThe \"query\" field is "
-                                                               "only used with \"Visual_query\".",
-                                                               "label", ""))
-    elif int_instance.type == "joycaption":
-        result.Type = "joycaption"
-        # result.Parameters.append(create_interrogator_parameter("cmd", (",").join(intInstance.commands), "list", ""))
-        result.Parameters.append(create_interrogator_parameter("query", int_instance.defaultPrompt, "string", ""))
-        result.Parameters.append(
-            create_interrogator_parameter("split", "false", "bool", "Split lines with commas"))
-        result.Parameters.append(create_interrogator_parameter("Comment",
-                                                               "You can see examples of requests on the project page "
-                                                               "https://github.com/fpgaminer/joycaption",
-                                                               "label", ""))
-    elif int_instance.type == "qwen25" or int_instance.type == "keye":
-        result.Type = int_instance.type
-        # result.Parameters.append(create_interrogator_parameter("cmd", (",").join(intInstance.commands), "list", ""))
-        result.Parameters.append(create_interrogator_parameter("query", int_instance.defaultPrompt, "string", ""))
-        result.Parameters.append(
-            create_interrogator_parameter("fps", int_instance.fps, "int", "Fps limit for video reading"))
-        result.Parameters.append(create_interrogator_parameter("max_frames", int_instance.max_frames, "int",
-                                                               "Maximum number of frames to analyze. -1 for default value."))
-        result.Parameters.append(create_interrogator_parameter("min_pixels", int_instance.min_pixels, "int",
-                                                               "Image Resolution for performance boost. -1 for default value. For example 256 * 28 * 28 = 200704."))
-        result.Parameters.append(create_interrogator_parameter("max_pixels", int_instance.max_pixels, "int",
-                                                               "Image Resolution for performance boost. -1 for default value. For example 1280 * 28 * 28 = 1003520."))
-        result.Parameters.append(
-            create_interrogator_parameter("split", "false", "bool", "Split lines with commas"))
-    elif int_instance.type == "blip":
-        result.Type = "blip"
-    elif int_instance.type == "blip2":
-        result.Type = "blip2"
-    elif int_instance.type == "gitlarge":
-        result.Type = "gitlarge"
-    elif int_instance.type == "dd":
-        result.Type = "dd"
-        result.Parameters.append(
-            create_interrogator_parameter("threshold", str(int_instance.threshold), "float1", ""))
-    return result
-
-
-def editors_params(model_name):
-    result = ModelParamResponse()
-    if model_name not in models.EDITOR_MAP:
-        result.ErrorMessage = "model not found!"
-        # print(result.err_mes)
-        return result
-    result.Success = True
-    int_instance = models.EDITOR_MAP[model_name]
-    if int_instance.type == "rmbg2":
-        result.Type = "rmbg2"
-    return result
-
-
-def translators_params(model_name):
-    result = ModelParamResponse()
-    if model_name not in models.TRANSLATOR_MAP:
-        result.ErrorMessage = "model not found!"
-        # print(result.err_mes)
-        return result
-    result.Success = True
-    int_instance = models.TRANSLATOR_MAP[model_name]
-    if int_instance.type == "seedx":
-        result.Type = "seedx"
-        result.Parameters.append(
-            create_interrogator_parameter("languages", (",").join(LANGUAGES.keys()), "list", ""))
-    return result
 
 
 class GetModelParams(Resource):
@@ -422,6 +173,9 @@ class InterrogateImage(Resource):
 
                     net_resp = InterrogateImageResult()
                     net_resp.ModelName = network_conf.ModelName
+                    # Distinguish valid below-threshold scores from an empty
+                    # legacy response caused by a partially loaded model.
+                    net_resp.FilteredByThreshold = isinstance(tag_ret, dict) and not network_tags
 
                     for tag, probability in network_tags.items():
                         tag_obj = TagEntry(

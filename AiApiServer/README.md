@@ -90,10 +90,19 @@ PNG alpha 不受输入文件扩展名影响。当前仅支持前景蒙版；不�
 指定物体检测。客户端负责裁剪、调整尺寸、转换格式、预览和可恢复文件事务。
 客户端取消 HTTP 后，已经开始的模型推理可能继续；返回结果不会自动写入数据集。
 
-无需 GPU 的协议回归测试：
+## 后端回归测试
+
+在仓库根目录使用独立的 Python 3.11 环境运行。以下依赖与
+[后端 CI](../.github/workflows/server.yml) 一致。
 
 ```bash
+python -m pip install Pillow==11.3.0 Flask==3.1.3 Flask-RESTful==0.3.10 dataclasses-json==0.6.7
 python -m unittest discover -s AiApiServer/tests -p 'test_*.py'
 ```
 
-测试需要 Pillow；使用替身模型，不验证真实模型质量。
+HTTP 集成测试使用真实 Flask 路由和 JSON 序列化，模拟模型推理，无需 GPU
+或下载模型权重。测试不评估模型质量。
+
+打标模型返回有效分数、但没有标签达到阈值时，`/interrogateimage` 的
+对应结果会带上 `"FilteredByThreshold": true`。旧服务器返回的空标签缺少
+这一标记时，桌面端批量操作会保护已有标签，避免误清空标注。

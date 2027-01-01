@@ -295,6 +295,133 @@ void main() {
     },
   );
 
+  test(
+    'grouping respects a probed output cap through resolution and copy',
+    () async {
+      const provider = LlmProvider(id: 'p', name: 'test');
+      const model = LlmModelConfig(
+        id: 'm',
+        modelId: 'small',
+        measuredMaxOutput: 4096,
+        maxOutputTokens: 16384,
+      );
+      final llm = _FakeLlm(['[]']);
+      await suggestTagGroupsWithLlm(
+        profile: provider.resolve(model).copyWith(name: 'renamed'),
+        tags: ['boots', 'dress'],
+        batchSize: 1,
+        existingGroups: [],
+        client: llm,
+      );
+      expect(llm.profiles.map((p) => p.maxOutputTokens), [4096, 4096]);
+    },
+  );
+
+  test('grouping reserves context for the actual prompt and tool', () async {
+    final llm = _FakeLlm(['[]']);
+    await suggestTagGroupsWithLlm(
+      profile: _profile.copyWith(measuredContextWindow: 4096),
+      tags: ['boots', 'dress'],
+      glosses: {'dress': '裙子' * 100},
+      batchSize: 1,
+      existingGroups: [],
+      client: llm,
+    );
+    final first = llm.profiles.first.maxOutputTokens;
+    expect(first, inExclusiveRange(0, 4096));
+    expect(llm.profiles.last.maxOutputTokens, inExclusiveRange(0, first));
+  });
+
+  test(
+    'a later oversized batch is split without losing earlier placements',
+    () async {
+      final llm = _FakeLlm([
+        '[{"tag":"a","group":"one"}]',
+        '[{"tag":"c","group":"two"}]',
+        '[{"tag":"d","group":"three"}]',
+      ]);
+      final progress = <int>[];
+      final batches = <(int, int, int)>[];
+      final result = await suggestTagGroupsWithLlm(
+        profile: _profile.copyWith(contextWindow: 4096),
+        tags: ['a', 'b', 'c', 'd'],
+        glosses: {'c': '字' * 1200, 'd': '字' * 1200},
+        batchSize: 2,
+        existingGroups: [],
+        client: llm,
+        onBatchStart: (i, n, size) => batches.add((i, n, size)),
+        onProgress: (done, _) => progress.add(done),
+      );
+      expect(result.map((s) => s.tag), ['a', 'c', 'd']);
+      expect(progress, [2, 3, 4]);
+      expect(batches, [(1, 3, 2), (2, 3, 1), (3, 3, 1)]);
+      expect(llm.sent, hasLength(3));
+    },
+  );
+
+  test(
+    'an oversized single tag is reported and later batches still run',
+    () async {
+      final llm = _FakeLlm([
+        '[{"tag":"a","group":"one"}]',
+        '[{"tag":"c","group":"two"}]',
+      ]);
+      final skipped = <String>[];
+      final progress = <int>[];
+      final result = await suggestTagGroupsWithLlm(
+        profile: _profile.copyWith(contextWindow: 4096),
+        tags: ['a', 'b', 'c'],
+        glosses: {'b': '字' * 4000},
+        batchSize: 1,
+        existingGroups: [],
+        client: llm,
+        onBatchProblem: (problem, tag) {
+          expect(problem, TagGroupBatchProblem.contextExceeded);
+          skipped.add(tag);
+        },
+        onProgress: (done, _) => progress.add(done),
+      );
+      expect(result.map((s) => s.tag), ['a', 'c']);
+      expect(progress, [1, 2, 3]);
+      expect(skipped, ['b']);
+      expect(llm.sent, hasLength(2));
+    },
+  );
+
+  test(
+    'a positive hard cap too small for one tool call skips the tag',
+    () async {
+      final llm = _FakeLlm(['[]']);
+      final skipped = <String>[];
+      await suggestTagGroupsWithLlm(
+        profile: _profile.copyWith(measuredMaxOutput: 1),
+        tags: ['boots'],
+        existingGroups: [],
+        client: llm,
+        onBatchProblem: (problem, tag) {
+          expect(problem, TagGroupBatchProblem.contextExceeded);
+          skipped.add(tag);
+        },
+      );
+      expect(llm.sent, isEmpty);
+      expect(skipped, ['boots']);
+    },
+  );
+
+  test('an exhausted context does not send an invalid request', () async {
+    final llm = _FakeLlm(['[]']);
+    await expectLater(
+      suggestTagGroupsWithLlm(
+        profile: _profile.copyWith(contextWindow: 2048),
+        tags: ['boots'],
+        existingGroups: ['a' * 10000],
+        client: llm,
+      ),
+      throwsA(isA<LlmException>()),
+    );
+    expect(llm.sent, isEmpty);
+  });
+
   test('long tag lists are batched and reported', () async {
     final llm = _FakeLlm(['[]']);
     final progress = <int>[];

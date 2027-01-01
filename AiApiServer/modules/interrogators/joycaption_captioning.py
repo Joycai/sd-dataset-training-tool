@@ -33,7 +33,7 @@ class JoyCaptionCaptioning:
                                                                        torch_dtype=devices.get_torch_dtype(),
                                                                        cache_dir=paths.setting_model_path,
                                                                        local_files_only=skip_online,
-                                                                       device_map=0)  # .to(devices.device)
+                                                                       device_map=devices.device)
             self.model.eval()
 
     def unload(self):

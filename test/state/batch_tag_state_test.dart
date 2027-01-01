@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dataset_training_tool/models/caption_type.dart';
 import 'package:dataset_training_tool/models/merge_rules.dart';
 import 'package:dataset_training_tool/services/ai_tagger_service.dart';
 import 'package:dataset_training_tool/services/dataset_store.dart';
@@ -26,6 +28,17 @@ class _UnreadableStore extends DatasetStore {
       throw FileSystemException('read refused', captionPath);
     }
     return super.readCaption(captionPath);
+  }
+}
+
+/// Lets a scan start after inference, just before the store commits a write.
+class _RescanningStore extends DatasetStore {
+  late Future<void> Function() rescan;
+
+  @override
+  Future<void> writeCaption(String captionPath, String text) async {
+    await rescan();
+    await super.writeCaption(captionPath, text);
   }
 }
 
@@ -183,14 +196,79 @@ void main() {
       captionExtension: '.txt',
     );
 
+    for (final (mode, format) in [
+      for (final mode in BatchTagMode.values) (mode, CaptionFormat.tags),
+      (BatchTagMode.append, CaptionFormat.prose),
+      (BatchTagMode.overwrite, CaptionFormat.prose),
+    ]) {
+      test('$mode $format keeps all requests on the original server', () async {
+        final files = [await addImage('a'), await addImage('b')];
+        await dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.txt',
+          captionFormat: format,
+        );
+        await ai.setServerUrl('https://original.test');
+        final requests = <Uri>[];
+        final client = MockClient((request) async {
+          requests.add(request.url);
+          if (request.url.path == '/getmodelparams') {
+            return http.Response('{"Success":true}', 200);
+          }
+          if (jsonDecode(request.body)['FileName'] == 'a.png') {
+            await ai.setServerUrl('https://other.test');
+          }
+          return http.Response(
+            '{"Success":true,"Result":[{"ModelName":"m",'
+            '"Tags":[{"Tag":"cat","Probability":0.9}]}]}',
+            200,
+          );
+        });
+        final state = BatchTagState(
+          dataset: dataset,
+          ai: ai,
+          settings: SettingsService(),
+          service: AiTaggerService(client: client),
+        );
+        addTearDown(state.dispose);
+        await state.setMode(mode);
+        if (mode == BatchTagMode.characterSheet) {
+          state.resolveRules = (_) => const CharacterMergeRules(id: 'r');
+          await state.setRulesId('r');
+          // A running-state listener can change settings before the probe.
+          void onStarted() {
+            if (!state.running) return;
+            state.removeListener(onStarted);
+            unawaited(ai.setServerUrl('https://before-probe.test'));
+          }
+
+          state.addListener(onStarted);
+        }
+        expect(await state.run(files: files, operationLabel: 'batch'), isTrue);
+        expect(state.failed, 0);
+        expect(requests.map((url) => url.path), [
+          if (mode == BatchTagMode.characterSheet) '/getmodelparams',
+          '/interrogateimage',
+          '/interrogateimage',
+        ]);
+        expect(requests.map((url) => url.host), everyElement('original.test'));
+        await state.run(files: [files.last], operationLabel: 'next');
+        expect(requests.last.host, 'other.test');
+      });
+    }
+
     /// Server answering per image file name; a null entry answers a failure.
     BatchTagState buildState(
       Map<String, List<Map<String, dynamic>>?> tagsByFileName, {
+      TagOps? tagOps,
       void Function(TagOperation op)? onOperation,
       void Function(Set<String> paths)? onCaptionsChanged,
+      Future<void> Function(String name)? beforeReply,
     }) {
       final client = MockClient((request) async {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
+        await beforeReply?.call(body['FileName'] as String);
         final tags = tagsByFileName[body['FileName']];
         final response = tags == null
             ? {'Success': false, 'ErrorMessage': 'boom', 'Result': <dynamic>[]}
@@ -212,8 +290,121 @@ void main() {
         ai: ai,
         settings: SettingsService(),
         service: AiTaggerService(client: client),
+        tagOps: tagOps,
         onOperation: onOperation,
         onCaptionsChanged: onCaptionsChanged,
+      );
+    }
+
+    test(
+      'AI writing a partial run excludes manual edits and history replay',
+      () async {
+        final a = await addImage('a', caption: 'old');
+        final b = await addImage('b');
+        await scan();
+        final ops = TagOps(dataset: dataset);
+        addTearDown(ops.dispose);
+        await ops.rewriteOne(a.path, 'manual', label: 'manual');
+        await ops.rewriteOne(a.path, 'redo', label: 'redo');
+        await ops.undo();
+        final waiting = Completer<void>();
+        final resume = Completer<void>();
+        final state = buildState(
+          {
+            for (final name in ['a.png', 'b.png'])
+              name: [
+                {'Tag': 'ai', 'Probability': 0.9},
+              ],
+          },
+          tagOps: ops,
+          beforeReply: (name) async {
+            if (name == 'b.png') {
+              waiting.complete();
+              await resume.future;
+            }
+          },
+        );
+        addTearDown(state.dispose);
+        await state.setMode(BatchTagMode.overwrite);
+        final run = state.run(files: [a, b], operationLabel: 'batch');
+        await waiting.future;
+        final blocked = !ops.canUndo && !ops.canRedo;
+        final undone = await ops.undo();
+        final redone = await ops.redo();
+        final edit = await ops.rewriteOne(a.path, 'unsafe', label: 'unsafe');
+        final sweep = await ops.deleteEverywhere('ai', label: 'delete');
+        final during = await File('${tempDir.path}/a.txt').readAsString();
+        resume.complete();
+        expect(await run, isTrue);
+        expect(blocked, isTrue);
+        expect(undone.restored, 0);
+        expect(redone.restored, 0);
+        expect(edit.written, isFalse);
+        expect(sweep.changed, 0);
+        expect(during, 'ai');
+        expect(dataset.tagsOf(a.path), ['ai']);
+        expect(ops.canRedo, isFalse);
+        expect((await ops.undo()).restored, 2);
+        expect(dataset.tagsOf(a.path), ['manual']);
+        expect(ops.undoLabel, 'manual');
+        expect((await ops.redo()).restored, 2);
+        expect(
+          await ops.runExclusive(
+            () => state.run(files: [a], operationLabel: 'locked'),
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    for (final saveAgain in [false, true]) {
+      test(
+        'partial AI writes follow the surviving index (newer save: $saveAgain)',
+        () async {
+          final a = await addImage('a', caption: 'old');
+          final b = await addImage('b');
+          await scan();
+          final ops = TagOps(dataset: dataset);
+          addTearDown(ops.dispose);
+          final changed = <String>{};
+          final state = buildState(
+            {
+              for (final file in ['a.png', 'b.png'])
+                file: [
+                  {'Tag': 'ai', 'Probability': 0.9},
+                ],
+            },
+            tagOps: ops,
+            onCaptionsChanged: changed.addAll,
+            beforeReply: (name) async {
+              if (name == 'b.png') {
+                if (saveAgain) {
+                  await dataset.store.writeCaption(
+                    dataset.captionPathFor(a.path),
+                    'newer',
+                  );
+                  dataset.updateCaptionText(a.path, 'newer');
+                }
+                await dataset.scan(
+                  directoryPath: tempDir.path,
+                  recursive: false,
+                  captionExtension: '.json',
+                  captionFormat: CaptionFormat.json,
+                  beforeCommit: (_) async => false,
+                );
+              }
+            },
+          );
+          addTearDown(state.dispose);
+          await state.setMode(BatchTagMode.overwrite);
+          await state.run(files: [a, b], operationLabel: 'partial');
+          final expected = saveAgain ? 'newer' : 'ai';
+          expect(dataset.tagsOf(a.path), [expected]);
+          expect(await File('${tempDir.path}/a.txt').readAsString(), expected);
+          expect(changed, saveAgain ? <String>{} : {a.path});
+          expect(ops.busy, isFalse);
+          expect(ops.canUndo, isTrue);
+        },
       );
     }
 
@@ -267,6 +458,99 @@ void main() {
         state.dispose();
       },
     );
+
+    for (final format in [CaptionFormat.tags, CaptionFormat.prose]) {
+      test('switch to JSON during ${format.name} inference drops stale results '
+          'but preserves earlier undo entries', () async {
+        final a = await addImage('a', caption: 'old');
+        final b = await addImage('b', caption: 'keep');
+        final c = await addImage('c');
+        const document = '{"caption":"original"}';
+        final json = await File(
+          '${tempDir.path}/b.json',
+        ).writeAsString(document);
+        await dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.txt',
+          captionFormat: format,
+        );
+        final ops = <TagOperation>[];
+        final touched = <String>{};
+        final requests = <String>[];
+        final state = buildState(
+          {
+            for (final file in ['a.png', 'b.png', 'c.png'])
+              file: [
+                {'Tag': 'new', 'Probability': 1.0},
+              ],
+          },
+          beforeReply: (name) async {
+            requests.add(name);
+            if (name == 'b.png') {
+              await dataset.scan(
+                directoryPath: tempDir.path,
+                recursive: false,
+                captionExtension: '.json',
+                captionFormat: CaptionFormat.json,
+              );
+            }
+          },
+          onOperation: ops.add,
+          onCaptionsChanged: touched.addAll,
+        );
+        addTearDown(state.dispose);
+        await state.setMode(BatchTagMode.overwrite);
+        await state.run(files: [a, b, c], operationLabel: 'batch');
+
+        expect(await json.readAsString(), document);
+        expect(await File('${tempDir.path}/b.txt').readAsString(), 'keep');
+        expect(requests, ['a.png', 'b.png']);
+        expect(ops.single.edits.single.captionPath, '${tempDir.path}/a.txt');
+        expect(state.changed, 1);
+        expect(state.running, isFalse);
+        expect(touched, isEmpty);
+        expect(dataset.hasCaption(a.path), isFalse);
+      });
+    }
+
+    test(
+      'rescan during caption write invalidates the pending commit',
+      () async {
+        final store = _RescanningStore()..rescan = scan;
+        dataset = DatasetState(store: store);
+        final img = await addImage('a', caption: 'keep');
+        await scan();
+        final state = buildState({
+          'a.png': [
+            {'Tag': 'new', 'Probability': 1.0},
+          ],
+        });
+        addTearDown(state.dispose);
+
+        await state.run(files: [img], operationLabel: 'batch');
+
+        expect(await File('${tempDir.path}/a.txt').readAsString(), 'keep');
+        expect(state.changed, 0);
+        expect(state.failed, 0);
+        expect(dataset.tagsOf(img.path), ['keep']);
+      },
+    );
+
+    test('failed editor flush stops the batch before inference', () async {
+      final img = await addImage('a', caption: 'keep');
+      await scan();
+      final state = buildState({
+        'a.png': [
+          {'Tag': 'new', 'Probability': 1.0},
+        ],
+      })..beforeMutate = () async => false;
+      addTearDown(state.dispose);
+      expect(await state.run(files: [img], operationLabel: 'batch'), isFalse);
+      expect(state.running, isFalse);
+      expect(state.completed, 0);
+      expect(await File('${tempDir.path}/a.txt').readAsString(), 'keep');
+    });
 
     test('overwrite run honors preserved tags and the ignore list', () async {
       final img = await addImage('a', caption: 'narumi nagisa, old tag');
@@ -425,9 +709,14 @@ void main() {
         Map<String, List<Map<String, dynamic>>?> tagsByFileName, {
         void Function(TagOperation op)? onOperation,
         CharacterMergeRules? available = rules,
+        Future<void> Function()? onProbe,
       }) {
         requested = [];
         final client = MockClient((request) async {
+          if (request.url.path == '/getmodelparams' && onProbe != null) {
+            await onProbe();
+            return http.Response('{"Success":true}', 200);
+          }
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           final models = (body['Models'] as List?) ?? const [];
           for (final m in models.whereType<Map<String, dynamic>>()) {
@@ -583,6 +872,79 @@ void main() {
         expect(state.selectedRules, isNull);
         expect(await state.run(files: [img], operationLabel: 'batch'), isFalse);
         expect(await File('${tempDir.path}/a.txt').readAsString(), 'keep me');
+        state.dispose();
+      });
+
+      test(
+        'threshold lookup owns the run until cancelled and drained',
+        () async {
+          final img = await addImage('a', caption: 'keep me');
+          await scan();
+          await ai.setThreshold(null);
+          final started = Completer<void>();
+          final release = Completer<void>();
+          final state = buildSheetState(
+            {
+              'a.png': [
+                {'Tag': 'smile', 'Probability': 0.9},
+              ],
+            },
+            onProbe: () async {
+              if (!started.isCompleted) started.complete();
+              await release.future;
+            },
+          );
+          await state.setMode(BatchTagMode.characterSheet);
+          await state.setRulesId('r1');
+          Future<bool> run() =>
+              state.run(files: [img], operationLabel: 'batch');
+          final first = run();
+          await started.future;
+          expect(state.running, isTrue);
+          expect(state.completed, 0);
+          expect(await run(), isFalse);
+          var idle = false;
+          final drained = state.whenIdle.then((_) => idle = true);
+          state.requestCancel();
+          await Future<void>.delayed(Duration.zero);
+          expect(state.cancelRequested, isTrue);
+          expect(idle, isFalse);
+          release.complete();
+          expect(await first, isTrue);
+          await drained;
+          expect(state.running, isFalse);
+          expect(state.cancelRequested, isFalse);
+          expect(state.stopReason, BatchStopReason.cancelled);
+          expect(requested, isEmpty);
+          expect(await File('${tempDir.path}/a.txt').readAsString(), 'keep me');
+          expect(await run(), isTrue);
+          expect(state.stopReason, isNull);
+          expect(requested, hasLength(1));
+          expect(state.changed, 1);
+          state.dispose();
+        },
+      );
+
+      test('raw ordinary scores use an inclusive main threshold', () async {
+        final img = await addImage('a');
+        await scan();
+        await ai.setThreshold(0.35);
+        final state = buildSheetState({
+          'a.png': [
+            {'Tag': 'below', 'Probability': 0.346},
+            {'Tag': 'equal', 'Probability': 0.35},
+            {'Tag': 'above', 'Probability': 0.354},
+          ],
+        });
+        await state.setMode(BatchTagMode.characterSheet);
+        await state.setRulesId('r1');
+        await state.setEvidenceThreshold(0.2);
+        expect(await state.run(files: [img], operationLabel: 'batch'), isTrue);
+        expect(requested, [0.2]);
+        expect(
+          await File('${tempDir.path}/a.txt').readAsString(),
+          'aoichr, blonde hair, twintails, above, equal',
+        );
         state.dispose();
       });
 

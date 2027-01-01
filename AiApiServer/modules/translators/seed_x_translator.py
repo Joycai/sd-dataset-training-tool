@@ -1,12 +1,11 @@
 # pylint: disable=bad-indentation
-import os
 
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import torch
 
 from .. import settings
 from .. import devices as devices
-from .. import launch, utilities, paths
+from .. import paths
 
 LANGUAGES = {
     "Auto Detect": "auto",
@@ -49,22 +48,28 @@ class seed_x_translator:
         self.tokenizer = None
 
     def load(self, skip_online: bool = False):
-        if self.model is None:
-            self.model = AutoModelForCausalLM.from_pretrained(self.MODEL_REPO,
-                                                              trust_remote_code=True,
-                                                              torch_dtype=devices.get_torch_dtype(),
-                                                              cache_dir=paths.setting_model_path,
-                                                              local_files_only=skip_online
-                                                              ).to(devices.device)
-            self.model.eval()
-            self.tokenizer = AutoTokenizer.from_pretrained(self.MODEL_REPO, legacy=False)
+        if self.model is not None and self.tokenizer is not None:
+            return
 
-            if self.tokenizer.pad_token_id is None:
-                self.tokenizer.pad_token_id = self.tokenizer.eos_token_id
+        options = dict(cache_dir=paths.setting_model_path, local_files_only=skip_online)
+        tokenizer = AutoTokenizer.from_pretrained(self.MODEL_REPO, legacy=False, **options)
+        if tokenizer.pad_token_id is None:
+            tokenizer.pad_token_id = tokenizer.eos_token_id
 
-            if torch.cuda.is_available():
-                torch.backends.cuda.enable_flash_sdp(True)
-                torch.backends.cuda.enable_mem_efficient_sdp(True)
+        model = AutoModelForCausalLM.from_pretrained(
+            self.MODEL_REPO,
+            trust_remote_code=True,
+            torch_dtype=devices.get_torch_dtype(),
+            **options,
+        ).to(devices.device)
+        model.eval()
+
+        if torch.cuda.is_available():
+            torch.backends.cuda.enable_flash_sdp(True)
+            torch.backends.cuda.enable_mem_efficient_sdp(True)
+
+        # Publish only a fully initialized pair so the next request can retry.
+        self.model, self.tokenizer = model, tokenizer
 
     def unload(self):
         if not settings.current.interrogator_keep_in_memory:

@@ -5,6 +5,11 @@ from .interrogators import BLIPLargeCaptioning, BLIP2Captioning, GITLargeCaption
     Moondream2Captioning, JoyCaptionCaptioning, Qwen25CaptionCaptioning, KeyeCaptionCaptioning
 
 
+def _request_split(params: dict, default: bool) -> bool:
+    # Registered instances also supply /getmodelparams. Never change their defaults.
+    return params["split"] == "true" if "split" in params else default
+
+
 class Captioning(Interrogator):
     def start(self, net_params: dict, skip_online: bool = False):
         pass
@@ -106,13 +111,12 @@ class Florence2(Captioning):
         self.video_supported = False
 
     def start(self, net_params: dict, skip_online: bool = False):
-        if 'cmd' in net_params:
-            self.defaultCommand = net_params['cmd']
-        if 'prompt' in net_params:
-            self.defaultPrompt = net_params['prompt']
-        if 'split' in net_params:
-            self.split = net_params['split'] == "true"
-        self.interrogator.load(self.defaultCommand, self.defaultPrompt, self.split, skip_online=skip_online)
+        self.interrogator.load(
+            net_params.get("cmd", self.defaultCommand),
+            net_params.get("prompt", self.defaultPrompt),
+            _request_split(net_params, self.split),
+            skip_online=skip_online,
+        )
 
     def stop(self):
         self.interrogator.unload()
@@ -141,13 +145,12 @@ class Moondream2(Captioning):
         self.video_supported = False
 
     def start(self, net_params: dict, skip_online: bool = False):
-        if 'cmd' in net_params:
-            self.defaultCommand = net_params['cmd']
-        if 'query' in net_params:
-            self.defaultPrompt = net_params['query']
-        if 'split' in net_params:
-            self.split = net_params['split'] == "true"
-        self.interrogator.load(self.defaultCommand, self.defaultPrompt, self.split, skip_online=skip_online)
+        self.interrogator.load(
+            net_params.get("cmd", self.defaultCommand),
+            net_params.get("query", self.defaultPrompt),
+            _request_split(net_params, self.split),
+            skip_online=skip_online,
+        )
 
     def stop(self):
         self.interrogator.unload()
@@ -176,13 +179,11 @@ class JoyCaption(Captioning):
         self.video_supported = False
 
     def start(self, net_params: dict, skip_online: bool = False):
-        # if 'cmd' in net_params:
-        #     self.defaultCommand = net_params['cmd']
-        if 'query' in net_params:
-            self.defaultPrompt = net_params['query']
-        if 'split' in net_params:
-            self.split = net_params['split'] == "true"
-        self.interrogator.load(self.defaultPrompt, self.split, skip_online=skip_online)
+        self.interrogator.load(
+            net_params.get("query", self.defaultPrompt),
+            _request_split(net_params, self.split),
+            skip_online=skip_online,
+        )
 
     def stop(self):
         self.interrogator.unload()
@@ -215,21 +216,15 @@ class Qwen25Caption(Captioning):
         self.max_pixels = -1
 
     def start(self, net_params: dict, skip_online: bool = False):
-        # if 'cmd' in net_params:
-        #     self.defaultCommand = net_params['cmd']
-        if 'query' in net_params:
-            self.defaultPrompt = net_params['query']
-        if 'split' in net_params:
-            self.split = net_params['split'] == "true"
-        if 'fps' in net_params:
-            self.fps = net_params['fps']
-        if 'max_frames' in net_params:
-            self.max_frames = net_params['max_frames']
-        if 'min_pixels' in net_params:
-            self.min_pixels = net_params['min_pixels']
-        if 'max_pixels' in net_params:
-            self.max_pixels = net_params['max_pixels']
-        self.interrogator.load(self.defaultPrompt, self.split, self.fps, self.max_frames, self.min_pixels, self.max_pixels, skip_online=skip_online)
+        self.interrogator.load(
+            net_params.get("query", self.defaultPrompt),
+            _request_split(net_params, self.split),
+            net_params.get("fps", self.fps),
+            net_params.get("max_frames", self.max_frames),
+            net_params.get("min_pixels", self.min_pixels),
+            net_params.get("max_pixels", self.max_pixels),
+            skip_online=skip_online,
+        )
 
     def stop(self):
         self.interrogator.unload()
@@ -261,21 +256,15 @@ class KeyeCaption(Captioning):
         self.max_pixels = -1
 
     def start(self, net_params: dict, skip_online: bool = False):
-        # if 'cmd' in net_params:
-        #     self.defaultCommand = net_params['cmd']
-        if 'query' in net_params:
-            self.defaultPrompt = net_params['query']
-        if 'split' in net_params:
-            self.split = net_params['split'] == "true"
-        if 'fps' in net_params:
-            self.fps = net_params['fps']
-        if 'max_frames' in net_params:
-            self.max_frames = net_params['max_frames']
-        if 'min_pixels' in net_params:
-            self.min_pixels = net_params['min_pixels']
-        if 'max_pixels' in net_params:
-            self.max_pixels = net_params['max_pixels']
-        self.interrogator.load(self.defaultPrompt, self.split, self.fps, self.max_frames, self.min_pixels, self.max_pixels, skip_online=skip_online)
+        self.interrogator.load(
+            net_params.get("query", self.defaultPrompt),
+            _request_split(net_params, self.split),
+            net_params.get("fps", self.fps),
+            net_params.get("max_frames", self.max_frames),
+            net_params.get("min_pixels", self.min_pixels),
+            net_params.get("max_pixels", self.max_pixels),
+            skip_online=skip_online,
+        )
 
     def stop(self):
         self.interrogator.unload()

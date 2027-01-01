@@ -149,6 +149,9 @@ class _BatchTagDialogState extends State<_BatchTagDialog> {
           ? l10n.batchTagProseOperationLabel
           : l10n.batchTagOperationLabel,
       emptyDescriptionMessage: l10n.aiDescribeEmpty,
+      unverifiedEmptyMessage: l10n.batchUnverifiedEmpty,
+      sharedCaptionMessage: l10n.batchSharedCaption,
+      saveFailedMessage: l10n.saveFailed,
       unsupportedFormatMessage: l10n.batchTagJsonUnsupported,
       wrongModelMessage: describing
           ? l10n.aiCaptionModelRequired
@@ -217,6 +220,7 @@ class _BatchTagDialogState extends State<_BatchTagDialog> {
     final wrongModel = ai.modelMismatches(wantCaption: describing);
     final ruleSets = context.watch<AppState>().mergeRuleSets;
     final canStart =
+        !dataset.isLoading &&
         ai.modelName != null &&
         targetCount > 0 &&
         !wrongModel &&
@@ -585,20 +589,42 @@ class _BatchTagDialogState extends State<_BatchTagDialog> {
   ) {
     final semantic = context.semantic;
     final scheme = Theme.of(context).colorScheme;
+    // A failed editor flush prevents the first file from starting. Reporting
+    // zero per-file failures here would make the refusal look successful.
+    if (batch.completed == 0 && batch.lastError != null) {
+      return AlertDialog(
+        title: _dialogTitle(
+          context,
+          batch.lastError!,
+          icon: Icons.error_outline,
+          color: scheme.error,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(l10n.close),
+          ),
+        ],
+      );
+    }
     final hasFailures = batch.failed > 0;
-    final describing = batch.describing;
-    // The run followed [effectiveMode], so the summary has to as well: a
-    // persisted recognize-only choice under a prose type still described and
-    // rewrote every caption, and reporting it as a recognize run would claim
-    // nothing was written and point at a compare mode that never opened.
-    final recognizeOnly = batch.effectiveMode == BatchTagMode.recognizeOnly;
+    // A rescan can change the current type and its effective mode while
+    // the previous run is still draining. Describe what that run did.
+    final recognizeOnly = batch.runMode == BatchTagMode.recognizeOnly;
+    final warning = hasFailures || batch.stopReason != null;
+    final title = switch (batch.stopReason) {
+      BatchStopReason.rescanned => l10n.batchTagInvalidated,
+      BatchStopReason.cancelled => l10n.batchTagCancelled,
+      null =>
+        batch.describing ? l10n.batchTagProseDoneTitle : l10n.batchTagDoneTitle,
+    };
 
     return AlertDialog(
       title: _dialogTitle(
         context,
-        describing ? l10n.batchTagProseDoneTitle : l10n.batchTagDoneTitle,
-        icon: hasFailures ? Icons.error_outline : Icons.check_circle_outline,
-        color: hasFailures ? semantic.warn : semantic.ok,
+        title,
+        icon: warning ? Icons.error_outline : Icons.check_circle_outline,
+        color: warning ? semantic.warn : semantic.ok,
       ),
       content: SizedBox(
         width: _dialogWidth,
@@ -629,7 +655,9 @@ class _BatchTagDialogState extends State<_BatchTagDialog> {
                 style: TextStyle(fontSize: 11.5, color: scheme.error),
               ),
             ],
-            if (batch.changed > 0) ...[
+            if (batch.changed > 0 &&
+                !(recognizeOnly &&
+                    batch.stopReason == BatchStopReason.rescanned)) ...[
               const SizedBox(height: 6),
               Text(
                 recognizeOnly

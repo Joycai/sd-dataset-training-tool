@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:dataset_training_tool/l10n/app_localizations.dart';
 import 'package:dataset_training_tool/l10n/delegates.dart';
+import 'package:dataset_training_tool/models/llm_models.dart';
 import 'package:dataset_training_tool/models/tag_dictionary.dart';
 import 'package:dataset_training_tool/models/tag_translation.dart';
 import 'package:dataset_training_tool/services/danbooru_api.dart';
@@ -12,6 +14,7 @@ import 'package:dataset_training_tool/services/tag_dictionary_service.dart';
 import 'package:dataset_training_tool/services/tag_translation_service.dart';
 import 'package:dataset_training_tool/state/app_state.dart';
 import 'package:dataset_training_tool/theme/app_theme.dart';
+import 'package:dataset_training_tool/views/dialogs/tag_dictionary/dictionary_controls.dart';
 import 'package:dataset_training_tool/views/dialogs/tag_dictionary_dialog.dart';
 import 'package:dataset_training_tool/widgets/panel_widgets.dart';
 import 'package:dataset_training_tool/widgets/tag_gloss.dart';
@@ -63,7 +66,19 @@ DanbooruApi _fakeApi({Set<String> unknown = const {}}) => DanbooruApi(
   }),
 );
 
+class _DelayedApi extends DanbooruApi {
+  final response = Completer<DanbooruTagInfo>();
+  final queries = <String>[];
+
+  @override
+  Future<DanbooruTagInfo> fetch(String input) {
+    queries.add(input);
+    return response.future;
+  }
+}
+
 void main() {
+  DanbooruApi? api;
   late Directory temp;
   late AppState appState;
 
@@ -80,6 +95,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     temp = await Directory.systemTemp.createTemp('dict_dialog_');
     openWith = null;
+    api = null;
     unknownTags = const {};
     appState = AppState(
       SettingsService(),
@@ -130,7 +146,7 @@ void main() {
                   onPressed: () => showTagDictionaryDialog(
                     context,
                     initialTag: openWith,
-                    api: _fakeApi(unknown: unknownTags),
+                    api: api ?? _fakeApi(unknown: unknownTags),
                     scope: scope,
                     batchDelay: Duration.zero,
                   ),
@@ -222,6 +238,73 @@ void main() {
     expect(find.text('long_hair'), findsWidgets);
   });
 
+  testWidgets('a late AI translation cannot replace edits made after saving', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => prepare(
+        glossary: const [TagTranslation(tag: 'long_hair', text: 'old')],
+      ),
+    );
+    await appState.updateLlmProviders([
+      const LlmProvider(
+        id: 'p',
+        name: 'provider',
+        baseUrl: 'https://first.test/v1',
+        models: [LlmModelConfig(id: 'm', modelId: 'm')],
+      ),
+    ]);
+    await open(tester, initialTag: 'long_hair');
+    final field = find.widgetWithText(
+      TextField,
+      'Shown beside the tag in the UI',
+    );
+    await tester.runAsync(() async {
+      final pending = Completer<http.Response>();
+      final btn = tester.widget<DictionaryMiniAction>(
+        find.widgetWithText(DictionaryMiniAction, 'Translate with AI'),
+      );
+      http.runWithClient(btn.onTap!, () => MockClient((req) => pending.future));
+      await tester.pump();
+      await tester.enterText(field, 'manually saved');
+      await tester.pump();
+      final save = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Save'),
+      );
+      await (save.onPressed! as Future<void> Function())();
+      await tester.pump();
+      expect(
+        appState.tagTranslations.lookup('long_hair')!.text,
+        'manually saved',
+      );
+      await tester.enterText(field, 'newer manual draft');
+      await tester.pump();
+      pending.complete(
+        http.Response(
+          'data: {"choices":[{"delta":{"content":"late gloss"}}]}\n\ndata: [DONE]\n\n',
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        ),
+      );
+      final clock = Stopwatch()..start();
+      while (find.text('Translate with AI').evaluate().isEmpty) {
+        if (clock.elapsed > const Duration(seconds: 5)) {
+          fail('AI response timed out');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      'newer manual draft',
+    );
+    expect(
+      appState.tagTranslations.lookup('long_hair')!.text,
+      'manually saved',
+    );
+  });
   testWidgets('writing a translation persists it and shows it in the list', (
     tester,
   ) async {
@@ -490,6 +573,46 @@ void main() {
     expect(find.text('1girl'), findsNothing);
   });
 
+  for (final batch in [false, true]) {
+    testWidgets(
+      'closing the dictionary discards late ${batch ? "batch" : "single"} results',
+      (tester) async {
+        final delayed = _DelayedApi();
+        api = delayed;
+        await tester.runAsync(() => prepare());
+        await open(
+          tester,
+          initialTag: batch ? null : 'long_hair',
+          workbench: const TagDictionaryScope(
+            datasetTags: ['long_hair', 'blue_eyes'],
+          ),
+        );
+        if (batch) {
+          await tester.tap(find.text('Danbooru batch update'));
+          await tester.pumpAndSettle();
+          final start = find.widgetWithText(FilledButton, 'Start');
+          await tester.ensureVisible(start);
+          await tester.pumpAndSettle();
+          await tester.tap(start);
+        } else {
+          await tester.tap(find.text('Update from danbooru'));
+        }
+        await tester.pump();
+        final tag = delayed.queries.single;
+        await tester.tap(find.byIcon(Icons.close).first);
+        await tester.pumpAndSettle();
+        expect(find.text('open').hitTestable(), findsOneWidget);
+        delayed.response.complete(
+          DanbooruTagInfo(name: tag, knownToDanbooru: true),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(appState.danbooruMeta.has(tag), isFalse);
+        expect(delayed.queries, [tag]);
+      },
+    );
+  }
+
   group('danbooru lookup', () {
     testWidgets('a fetch offers other_names and the wiki as candidates', (
       tester,
@@ -615,6 +738,55 @@ void main() {
       // Confirmed on danbooru, so the wiki link is now offered too.
       expect(find.text('Danbooru wiki'), findsOneWidget);
     });
+
+    for (final editNote in [false, true]) {
+      testWidgets(
+        'fetch preserves drafts and updates only clean fields (edit note: $editNote)',
+        (tester) async {
+          await tester.runAsync(
+            () => prepare(
+              glossary: const [
+                TagTranslation(tag: 'long_hair', text: 'old gloss'),
+              ],
+            ),
+          );
+          await open(tester, initialTag: 'long_hair');
+          final gloss = find.widgetWithText(
+            TextField,
+            'Shown beside the tag in the UI',
+          );
+          final note = find.widgetWithText(
+            TextField,
+            'What the tag actually means, when the translation alone is ambiguous',
+          );
+          await tester.enterText(gloss, 'new draft');
+          if (editNote) await tester.enterText(note, 'my note');
+          await tester.pump();
+          await fetch(tester);
+          expect(
+            appState.tagTranslations.lookup('long_hair')?.text,
+            'old gloss',
+          );
+          expect(tester.widget<TextField>(gloss).controller!.text, 'new draft');
+          final expectedNote = editNote
+              ? 'my note'
+              : 'The most famous vocaloid.';
+          expect(tester.widget<TextField>(note).controller!.text, expectedNote);
+          final save = find.widgetWithText(FilledButton, 'Save');
+          await tester.ensureVisible(save);
+          await tester.tap(save);
+          await tester.pumpAndSettle();
+          expect(
+            appState.tagTranslations.lookup('long_hair')?.text,
+            'new draft',
+          );
+          expect(
+            appState.tagTranslations.lookup('long_hair')?.note,
+            expectedNote,
+          );
+        },
+      );
+    }
 
     testWidgets('fills an empty note with the wiki excerpt', (tester) async {
       await tester.runAsync(

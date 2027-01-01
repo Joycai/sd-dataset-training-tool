@@ -85,6 +85,7 @@ class _AiGroupingDialogState extends State<_AiGroupingDialog> {
   int _emptyBatches = 0;
   int _unreadableBatches = 0;
   int _totalBatches = 0;
+  int _skippedTags = 0;
 
   /// Guards the accept buttons while a group is being created and written.
   bool _applying = false;
@@ -135,6 +136,7 @@ class _AiGroupingDialogState extends State<_AiGroupingDialog> {
       _emptyBatches = 0;
       _unreadableBatches = 0;
       _totalBatches = 0;
+      _skippedTags = 0;
       _log.clear();
       _log.add(_LogLine(l10n.aiGroupLogModel(profile.name), _LogLevel.info));
     });
@@ -151,16 +153,21 @@ class _AiGroupingDialogState extends State<_AiGroupingDialog> {
         onProgress: (done, _) {
           if (mounted) setState(() => _done = done);
         },
-        onBatchStart: (index, batches, size) => _appendLog(
-          l10n.aiGroupLogBatchStart(index, batches, size),
-          _LogLevel.info,
-        ),
+        onBatchStart: (index, batches, size) {
+          _totalBatches = batches;
+          _appendLog(
+            l10n.aiGroupLogBatchStart(index, batches, size),
+            _LogLevel.info,
+          );
+        },
         onBatchDone: (index, batches, placed) => _appendLog(
           l10n.aiGroupLogBatchDone(index, batches, placed),
           _LogLevel.ok,
         ),
         onBatchProblem: (problem, _) {
           switch (problem) {
+            case TagGroupBatchProblem.contextExceeded:
+              _skippedTags++;
             // The first two both mean "the answer never arrived in full", and
             // both are fixed the same way — a bigger output budget — but the
             // log names which one happened.
@@ -180,9 +187,14 @@ class _AiGroupingDialogState extends State<_AiGroupingDialog> {
       if (!mounted) return;
       setState(() {
         _suggestions = result;
-        _totalBatches =
-            (widget.tags.length + tagGroupBatchSize - 1) ~/ tagGroupBatchSize;
-        _log.add(_LogLine(l10n.aiGroupLogDone(result.length), _LogLevel.ok));
+        if (_skippedTags > 0) {
+          _log.add(
+            _LogLine(l10n.aiGroupSkippedContext(_skippedTags), _LogLevel.warn),
+          );
+        }
+        if (_totalBatches > 0) {
+          _log.add(_LogLine(l10n.aiGroupLogDone(result.length), _LogLevel.ok));
+        }
       });
     } on LlmException catch (e) {
       _fail(e.message);
@@ -209,6 +221,9 @@ class _AiGroupingDialogState extends State<_AiGroupingDialog> {
   /// when there was one.
   String _emptyMessage(AppLocalizations l10n) {
     final failed = _failedBatches;
+    if (failed == 0 && _skippedTags > 0) {
+      return l10n.aiGroupSkippedContext(_skippedTags);
+    }
     if (failed == 0) return l10n.aiGroupEmpty;
     final total = _totalBatches < failed ? failed : _totalBatches;
     return _emptyBatches >= _unreadableBatches
@@ -374,6 +389,7 @@ class _AiGroupingDialogState extends State<_AiGroupingDialog> {
             ),
           ),
           const SizedBox(height: 10),
+          if (_skippedTags > 0) Text(l10n.aiGroupSkippedContext(_skippedTags)),
           for (final suggestion in suggestions)
             AiGroupSuggestionRow(
               suggestion: suggestion,

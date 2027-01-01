@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -51,7 +52,10 @@ void main() {
 
   /// A server holding one tagger and one caption model, answering every
   /// interrogation with [description].
-  AiTaggerState buildAi({required String description}) {
+  AiTaggerState buildAi({
+    required String description,
+    Future<void> Function()? beforeResponse,
+  }) {
     final client = MockClient((request) async {
       Map<String, dynamic> body;
       switch (request.url.path) {
@@ -63,6 +67,7 @@ void main() {
             ],
           };
         case '/interrogateimage':
+          await beforeResponse?.call();
           body = {
             'Success': true,
             'ErrorMessage': '',
@@ -185,6 +190,61 @@ void main() {
     expect(ai.compareMode, isFalse);
     expect(ai.hasResultFor(image.path), isFalse);
   });
+
+  for (final switchBack in [false, true]) {
+    testWidgets(
+      'drops a late description after switching ${switchBack ? 'away and back' : 'images'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        late Completer<void> requested;
+        late Completer<void> release;
+        final ai = buildAi(
+          description: 'Stale description.',
+          beforeResponse: () {
+            requested.complete();
+            return release.future;
+          },
+        );
+        addTearDown(ai.dispose);
+        await ai.refreshModels();
+        await ai.setModelName('joycaption');
+        final relay = ShortcutRelay();
+        final session = await open(
+          tester,
+          ai: ai,
+          relay: relay,
+          format: CaptionFormat.prose,
+          captionText: 'First.',
+        );
+        await tester.runAsync(() async {
+          requested = Completer<void>();
+          release = Completer<void>();
+          final done = Completer<void>();
+          ai.addListener(() {
+            if (!ai.running && !done.isCompleted) done.complete();
+          });
+          final other = await File(
+            p.join(tempDir.path, '002.png'),
+          ).writeAsBytes(_pngBytes);
+          relay.runAiForCurrentImage!();
+          await requested.future;
+          await session.load(other, '.ntxt', format: CaptionFormat.prose);
+          if (switchBack) {
+            await session.load(image, '.ntxt', format: CaptionFormat.prose);
+          }
+          release.complete();
+          await done.future;
+          await Future<void>.delayed(Duration.zero);
+        });
+        await tester.pump();
+        expect(session.captionController.text, switchBack ? 'First.' : '');
+        expect(session.saveState, SaveState.clean);
+      },
+    );
+  }
 
   testWidgets(
     'a tagger model is refused instead of writing tags as sentences',

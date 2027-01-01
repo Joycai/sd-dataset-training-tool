@@ -296,7 +296,7 @@ abstract class AppLocalizations {
   /// No description provided for @resetSettingsConfirmationContent.
   ///
   /// In en, this message translates to:
-  /// **'Are you sure you want to reset all settings to their default values? This action cannot be undone.'**
+  /// **'Reset settings and clear the tag library? Pending caption edits will be saved and the current dataset closed. This cannot be undone.'**
   String get resetSettingsConfirmationContent;
 
   /// No description provided for @cancel.
@@ -604,6 +604,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saving'**
   String get savingNow;
+
+  /// No description provided for @batchUnverifiedEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'The server returned no verified tag predictions. The existing caption was kept.'**
+  String get batchUnverifiedEmpty;
+
+  /// No description provided for @captionReadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot read this caption. Editing is disabled until it can be reloaded.'**
+  String get captionReadFailed;
+
+  /// No description provided for @batchSharedCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Multiple images share this caption. Automatic writing was skipped.'**
+  String get batchSharedCaption;
+
+  /// No description provided for @undoConflictHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Some captions have changed. Those files were not overwritten.'**
+  String get undoConflictHint;
 
   /// No description provided for @saveFailed.
   ///
@@ -1198,6 +1222,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cancelling…'**
   String get batchTagCancelling;
+
+  /// No description provided for @batchTagInvalidated.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch interrupted by a dataset rescan'**
+  String get batchTagInvalidated;
+
+  /// No description provided for @batchTagCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch cancelled'**
+  String get batchTagCancelled;
 
   /// No description provided for @batchTagDoneTitle.
   ///
@@ -2037,6 +2073,12 @@ abstract class AppLocalizations {
   /// **'new'**
   String get aiGroupNewGroupBadge;
 
+  /// No description provided for @aiGroupSkippedContext.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped {count} tag(s) with too little room for a reply. Shorten the glosses or use a model with a larger context window or output limit.'**
+  String aiGroupSkippedContext(int count);
+
   /// No description provided for @aiGroupEmpty.
   ///
   /// In en, this message translates to:
@@ -2448,7 +2490,7 @@ abstract class AppLocalizations {
   /// No description provided for @resetDesc.
   ///
   /// In en, this message translates to:
-  /// **'Restore defaults and clear the tag library. Images and caption files are not touched.'**
+  /// **'Restore defaults, clear the tag library and close the current dataset.'**
   String get resetDesc;
 
   /// No description provided for @resetAction.
@@ -3630,7 +3672,7 @@ abstract class AppLocalizations {
   /// No description provided for @llmApiKeyPlaintextNote.
   ///
   /// In en, this message translates to:
-  /// **'Stored as plain text in local settings.'**
+  /// **'Stored as plain text in local settings. Changing the scheme, host or port clears the key.'**
   String get llmApiKeyPlaintextNote;
 
   /// No description provided for @llmModel.
@@ -4769,7 +4811,7 @@ abstract class AppLocalizations {
   /// No description provided for @dataImportNoKeys.
   ///
   /// In en, this message translates to:
-  /// **'This export carries no API keys — you will have to enter them again.'**
+  /// **'This file contains no API keys. Local keys are retained only for the same origin.'**
   String get dataImportNoKeys;
 
   /// No description provided for @dataImportMode.
@@ -4793,7 +4835,7 @@ abstract class AppLocalizations {
   /// No description provided for @dataImportModeHint.
   ///
   /// In en, this message translates to:
-  /// **'Neither choice deletes anything: an import only adds or updates.'**
+  /// **'If provider addresses differ in scheme, host or port, only the key belonging to the chosen address is used. You may need to enter it again.'**
   String get dataImportModeHint;
 
   /// No description provided for @dataImportConfirm.

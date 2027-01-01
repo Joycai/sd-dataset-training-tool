@@ -23,7 +23,7 @@ class WaifuDiffusionTagger:
     def load(self, skip_online: bool=False):
         from huggingface_hub import hf_hub_download, try_to_load_from_cache, _CACHED_NO_EXIST
 
-        if not self.model:
+        if self.model is None:
             path_model = try_to_load_from_cache(
                 self.MODEL_REPO, self.MODEL_FILENAME, cache_dir=paths.setting_model_path)
             if path_model is _CACHED_NO_EXIST or not isinstance(path_model, str):
@@ -79,7 +79,7 @@ class WaifuDiffusionTagger:
                     )
             import onnxruntime as ort
 
-            self.model = ort.InferenceSession(path_model, providers=providers)
+            model = ort.InferenceSession(path_model, providers=providers)
             path_label = try_to_load_from_cache(
                 self.MODEL_REPO, self.LABEL_FILENAME, cache_dir=paths.setting_model_path
             )
@@ -90,20 +90,30 @@ class WaifuDiffusionTagger:
                 path_label = hf_hub_download(
                     self.MODEL_REPO, self.LABEL_FILENAME, cache_dir=paths.setting_model_path
                 )
-            #import pandas as pd
             from pandas import read_csv
 
-            self.labels = read_csv(path_label)["name"].tolist()
+            # Preserve literal tag names such as "null" rather than reading NaN.
+            labels = read_csv(path_label, keep_default_na=False)["name"].tolist()
+            # WaifuDiffusion.predict excludes the first four rating classes.
+            if len(labels) <= 4 or not all(isinstance(name, str) and name.strip() for name in labels):
+                raise ValueError("WD label file is missing tag names.")
+            shape = model.get_outputs()[0].shape
+            if len(shape) != 2 or (isinstance(shape[1], int) and shape[1] != len(labels)):
+                raise ValueError("WD output dimensions do not match the label file.")
+            # Only publish a usable pair. A failed CSV download must be retried
+            # even when the next request selects the same model.
+            self.model, self.labels = model, labels
 
     def unload(self):
         if not settings.current.interrogator_keep_in_memory:
             self.model = None
+            self.labels = []
             devices.torch_gc()
 
     # brought from https://huggingface.co/spaces/SmilingWolf/wd-v1-4-tags/blob/main/app.py and modified
     def apply(self, data_obj, data_type: ObjectDataType):
-        if not self.model:
-            return []
+        if self.model is None or not self.labels:
+            raise RuntimeError("WD model or labels are not loaded.")
         _, height, width, _ = self.model.get_inputs()[0].shape
         if data_type != ObjectDataType.IMAGE_BYTE_ARRAY:
             raise Exception('Model supported only image format.')
@@ -120,6 +130,13 @@ class WaifuDiffusionTagger:
         input_name = self.model.get_inputs()[0].name
         label_name = self.model.get_outputs()[0].name
         probs = self.model.run([label_name], {input_name: image_np})[0]
-        labels: list[Tuple[str, float]] = list(zip(self.labels, probs[0].astype(float)))
+        if probs.shape != (1, len(self.labels)):
+            raise ValueError("WD prediction dimensions do not match the label file.")
+        # WD exports probabilities. Invalid scores must not be mistaken for
+        # a legitimate all-below-threshold result that can clear a caption.
+        scores = probs[0].astype(float)
+        if not all(0.0 <= score <= 1.0 for score in scores):
+            raise ValueError("Invalid WD prediction probability.")
+        labels: list[Tuple[str, float]] = list(zip(self.labels, scores, strict=True))
 
         return labels

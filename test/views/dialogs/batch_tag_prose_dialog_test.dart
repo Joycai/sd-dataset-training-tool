@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,7 +30,14 @@ void main() {
   late AiTaggerState ai;
   late BatchTagState batch;
 
+  Completer<void>? pause;
+  var pauseAfter = 0;
+  var replies = 0;
+
   MockClient fakeServer() => MockClient((request) async {
+    if (request.url.path != '/getconfig' && replies++ == pauseAfter) {
+      await pause?.future;
+    }
     final body = request.url.path == '/getconfig'
         ? {
             'Interrogators': [
@@ -150,6 +158,74 @@ void main() {
     // slice; settle so the dialog is showing the summary, not a stale frame.
     await tester.pumpAndSettle();
   }
+
+  for (final processed in [0, 1]) {
+    testWidgets('background rescan interrupts a batch after $processed files', (
+      tester,
+    ) async {
+      await scanProse(tester);
+      Future<void> rescan() async {
+        await dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: false,
+          captionExtension: '.ntxt',
+          captionFormat: CaptionFormat.prose,
+        );
+      }
+
+      await tester.runAsync(() async {
+        await File('${tempDir.path}/002.png').writeAsBytes([1, 2, 3]);
+        await rescan();
+      });
+      replies = 0;
+      pauseAfter = processed;
+      pause = Completer<void>();
+      await open(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+      for (var i = 0; i < 60 && replies <= processed; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(replies, processed + 1);
+      await tester.tap(find.text('Run in background'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(rescan);
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Run in background'), findsOneWidget);
+      pause!.complete();
+      pause = null;
+      await tester.pumpAndSettle();
+      expect(batch.running, isFalse);
+      expect(batch.completed, processed);
+      expect(batch.changed, processed);
+      expect(
+        find.text('Batch interrupted by a dataset rescan'),
+        findsOneWidget,
+      );
+      expect(find.text('Batch AI description finished'), findsNothing);
+      expect(
+        find.textContaining('Use undo in the top bar'),
+        processed == 0 ? findsNothing : findsOneWidget,
+      );
+    });
+  }
+
+  testWidgets('failed editor flush is shown instead of a success summary', (
+    tester,
+  ) async {
+    batch.beforeMutate = () async => false;
+    await scanProse(tester);
+    await open(tester);
+    await runToCompletion(tester);
+
+    expect(find.text('Save failed'), findsOneWidget);
+    expect(find.text('Batch AI description finished'), findsNothing);
+    expect(batch.completed, 0);
+  });
 
   testWidgets('a finished description run is reported as one', (tester) async {
     // The tag-only mode the state coerces away: the run appends descriptions,

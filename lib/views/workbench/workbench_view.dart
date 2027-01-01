@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../../models/caption_type.dart';
 import '../../services/preview_window_launcher.dart';
 import '../../services/settings_service.dart';
 import '../../state/agent_chat_state.dart';
@@ -60,7 +61,14 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     dataset: _dataset,
     // Flush pending editor changes before any batch rewrite so they can't be
     // overwritten, then reload the open image if the batch touched it.
-    beforeMutate: () => _session.flush(),
+    beforeMutate: () async {
+      if (!await _session.flush()) {
+        throw RewriteFailure(
+          captionPath: _session.captionPath,
+          error: _session.lastError ?? 'Cannot save pending caption edits',
+        );
+      }
+    },
     onCaptionsChanged: _reloadSessionIfTouched,
   );
   late final BatchTagState _batchTag;
@@ -73,6 +81,8 @@ class _WorkbenchViewState extends State<WorkbenchView> {
   late final ImageOperationState _imageOperations;
   bool _agentOpen = false;
   String? _lastLoadedPath;
+  String? _editorScope;
+  int _captionRequest = 0;
   // ValueNotifiers, not setState: a resize drag fires per pointer event, and
   // a top-level setState would rebuild every panel on each one. Only the
   // splitter Row listens; the panels are the stable instances below, so the
@@ -104,20 +114,27 @@ class _WorkbenchViewState extends State<WorkbenchView> {
       beforeMutate: () => _session.flush(),
       // The run rewrites files itself; the finished operation joins the same
       // undo history as the manual batch edits.
-      onOperation: _tagOps.pushOperation,
+      tagOps: _tagOps,
       onCaptionsChanged: _reloadSessionIfTouched,
     );
     _leftWidth = ValueNotifier(appState.leftPanelWidth);
     _rightWidth = ValueNotifier(appState.rightPanelWidth);
     _centerSplit = ValueNotifier(appState.centerSplit);
-    _session.onSaved = _dataset.updateCaptionText;
+    _dataset.onCaptionCommitted = _session.acceptCaptionWrite;
+    _session.onSaved = (image, text) {
+      if (_session.captionPath == _dataset.captionPathFor(image) &&
+          _session.format == _dataset.captionFormat) {
+        _dataset.updateCaptionText(image, text);
+      }
+    };
     _dataset.addListener(_onDatasetChanged);
     // Library edits are the other half of the local vocabulary; the dataset
     // half rides along on [_onDatasetChanged].
     appState.addListener(_syncLocalTags);
     // Switching the active caption type (navigator picker or the settings
     // dialog) changes which files the app reads; the scan must follow.
-    appState.addListener(_rescanIfCaptionTypeChanged);
+    appState.beforeCaptionTypeChange = _prepareCaptionType;
+    appState.beforeSettingsReset = _closeForReset;
     _syncLocalTags();
     _aiTagger.loadSettings();
     // The rule sets live on AppState; BatchTagState only remembers which one
@@ -182,7 +199,9 @@ class _WorkbenchViewState extends State<WorkbenchView> {
   @override
   void dispose() {
     _appState.removeListener(_syncLocalTags);
-    _appState.removeListener(_rescanIfCaptionTypeChanged);
+    _appState.beforeCaptionTypeChange = null;
+    _appState.beforeSettingsReset = null;
+    _dataset.onCaptionCommitted = null;
     _dataset.removeListener(_onDatasetChanged);
     _imageOperations.dispose();
     _dataset.dispose();
@@ -202,19 +221,36 @@ class _WorkbenchViewState extends State<WorkbenchView> {
   void _onDatasetChanged() {
     _syncLocalTags();
     final selected = _dataset.selectedFile;
+    if (selected != null && selected.path == _session.image?.path) {
+      _editorScope = _dataset.activeSubdirectory;
+    }
     if (selected?.path == _lastLoadedPath) return;
     _lastLoadedPath = selected?.path;
+    _followSelection(selected);
+  }
+
+  Future<void> _followSelection(File? selected) async {
     if (selected == null) {
-      _session.unload();
+      await _session.unload();
     } else {
       // The dataset's own extension/grammar, not the app state's: a type
       // switch mid-flight must not load the editor in a grammar the scan
-      // has not indexed yet ([_rescanIfCaptionTypeChanged] follows up).
-      _session.load(
+      // has not indexed yet.
+      await _session.load(
         selected,
         _dataset.captionExtension,
         format: _dataset.captionFormat,
       );
+    }
+    // The dataset selects optimistically. If the previous caption could not
+    // be saved, restore its selection without reloading over the edit.
+    if (!mounted || _dataset.selectedPath != selected?.path) return;
+    final current = _session.image?.path;
+    if (current == selected?.path) {
+      _editorScope = _dataset.activeSubdirectory;
+    } else if (_session.hasFailedWrite && current != null) {
+      _lastLoadedPath = current;
+      _dataset.restoreSelection(current, _editorScope);
     }
   }
 
@@ -249,31 +285,58 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     );
   }
 
-  /// Rescans when the active caption extension or format no longer matches
-  /// what the dataset was scanned with. The scan itself updates both, so
-  /// this cannot loop.
-  void _rescanIfCaptionTypeChanged() {
-    final directory = _appState.browsingDirectory;
-    if (directory == null || _dataset.rootPath == null) return;
-    if (_appState.captionExtension == _dataset.captionExtension &&
-        _appState.captionFormat == _dataset.captionFormat) {
-      return;
+  /// Keep the old type active until the new index AND its editor are ready.
+  /// A scan can take long enough for another edit to arrive after the first
+  /// flush. load/unload flush again before replacing the old session.
+  Future<bool> _prepareCaptionType(CaptionType next) async {
+    final request = ++_captionRequest;
+    bool requested() => mounted && request == _captionRequest;
+    if (!await _session.flush() || !requested()) return false;
+    final directory = _appState.browsingDirectory ?? _dataset.rootPath;
+    if (directory == null) return true;
+    final committed = await _dataset.scan(
+      directoryPath: directory,
+      recursive: _appState.includeSubdirectories,
+      captionExtension: next.extension,
+      captionFormat: next.format,
+      beforeCommit: (selected) {
+        final generation = _dataset.generation;
+        bool current() => requested() && _dataset.generation == generation;
+        if (!requested()) return Future.value(false);
+        return selected == null
+            ? _session.unload(isCurrent: current)
+            : _session.load(
+                selected,
+                next.extension,
+                format: next.format,
+                isCurrent: current,
+              );
+      },
+    );
+    if (!mounted || !committed) return false;
+    // A format-only switch rereads the same file. Its staged row may
+    // predate the final flush performed by load().
+    final selected = _dataset.selectedPath;
+    if (selected != null &&
+        _session.image?.path == selected &&
+        _session.saveState == SaveState.clean) {
+      _dataset.updateCaptionText(selected, _session.captionController.text);
     }
-    _scan(directory);
+    return true;
   }
 
   Future<void> _scan(String directory) async {
     final appState = context.read<AppState>();
     // Pending edits belong to the caption file the editor loaded; write them
     // out before the scan re-reads the disk (and possibly switches type).
-    await _session.flush();
-    await _dataset.scan(
+    if (!await _session.flush() || !mounted) return;
+    final committed = await _dataset.scan(
       directoryPath: directory,
       recursive: appState.includeSubdirectories,
       captionExtension: appState.captionExtension,
       captionFormat: appState.captionFormat,
     );
-    if (!mounted) return;
+    if (!mounted || !committed) return;
     // The selected path usually survives a rescan, so [_onDatasetChanged]
     // alone would keep showing the previous type's caption; reload
     // explicitly with the extension the scan just indexed.
@@ -311,6 +374,27 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     final directoryUri = await FilePicker.pickDirectory();
     if (directoryUri == null || !mounted) return;
     final directory = p.normalize(directoryUri.toFilePath());
+    await _stopDatasetOperations();
+    if (!mounted || !await _session.flush() || !mounted) return;
+    _clearDatasetTools();
+    await _appState.setBrowsingDirectory(directory);
+    await _scan(directory);
+  }
+
+  Future<bool> _closeForReset() async {
+    _captionRequest++;
+    await _stopDatasetOperations();
+    if (!mounted || !await _session.unload(resetFormat: true) || !mounted) {
+      return false;
+    }
+    _lastLoadedPath = null;
+    _editorScope = null;
+    _dataset.clear();
+    _clearDatasetTools();
+    return true;
+  }
+
+  Future<void> _stopDatasetOperations() async {
     // The tag filter and the undo history both reference the previous
     // dataset's contents; a running batch would keep writing into it. The
     // agent conversation is likewise about the old dataset.
@@ -322,7 +406,9 @@ class _WorkbenchViewState extends State<WorkbenchView> {
       _tagOps.whenIdle,
       _batchTag.whenIdle,
     ]);
-    if (!mounted) return;
+  }
+
+  void _clearDatasetTools() {
     _dataset.clearTagFilter();
     // A scope named for the previous dataset's folder would otherwise
     // survive into the new one if both happen to have a folder by that name.
@@ -331,8 +417,6 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     _aiTagger.clearResults();
     _imageOperations.clearPlans();
     _agentChat.resetSession(datasetSwitched: true);
-    await context.read<AppState>().setBrowsingDirectory(directory);
-    await _scan(directory);
   }
 
   Future<void> _refresh() async {
@@ -459,7 +543,13 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     if (!mounted || result.failed == 0) return;
     final l10n = AppLocalizations.of(context)!;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.undoFailedRetryHint(result.failed))),
+      SnackBar(
+        content: Text(
+          result.conflicts > 0
+              ? l10n.undoConflictHint
+              : l10n.undoFailedRetryHint(result.failed),
+        ),
+      ),
     );
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dataset_training_tool/models/caption_type.dart';
 import 'package:dataset_training_tool/services/dataset_store.dart';
 import 'package:dataset_training_tool/state/editor_session.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -215,6 +216,83 @@ void main() {
 
     session.dispose();
   });
+
+  test(
+    'failed switch and unload retain the original caption until retry',
+    () async {
+      final session = EditorSession()..autoSaveEnabled = false;
+      addTearDown(session.dispose);
+      final first = File(p.join(tempDir.path, '003.png'));
+      final other = File(p.join(tempDir.path, '001.png'));
+      await session.load(first, '.txt');
+      final path = session.captionPath;
+      // A directory in the file's place makes atomic replacement fail even
+      // for privileged test runners. Removing it makes the next attempt succeed.
+      final blocker = await Directory(path).create();
+      session.applyTag('pending');
+      await session.load(other, '.json', format: CaptionFormat.json);
+      expect(session.image, first);
+      expect(session.format, CaptionFormat.tags);
+      expect(session.saveState, SaveState.error);
+      await session.unload();
+      expect(session.image, first);
+      expect(session.captionPath, path);
+      expect(session.captionController.text, 'pending');
+      expect(session.lastError, isNotEmpty);
+      await blocker.delete();
+      await session.save();
+      await session.load(other, '.txt');
+      expect(session.image, other);
+      expect(await File(path).readAsString(), 'pending');
+      expect(session.captionController.text, '1girl, solo');
+    },
+  );
+
+  test(
+    'a read failure without edits does not trap navigation or rewrite the file',
+    () async {
+      final session = EditorSession();
+      addTearDown(session.dispose);
+      final broken = await File(
+        p.join(tempDir.path, '001.txt'),
+      ).writeAsBytes([0xff]);
+      await session.load(File(p.join(tempDir.path, '001.png')), '.txt');
+      expect(session.saveState, SaveState.error);
+      final other = File(p.join(tempDir.path, '002.png'));
+      await session.load(other, '.txt');
+      expect(session.image, other);
+      expect(await broken.readAsBytes(), [0xff]);
+    },
+  );
+
+  test(
+    'unreadable captions block manual and automatic writes until reloaded',
+    () async {
+      final session = EditorSession();
+      addTearDown(session.dispose);
+      final image = File(p.join(tempDir.path, '001.png'));
+      final caption = await File(
+        p.join(tempDir.path, '001.txt'),
+      ).writeAsBytes([0xff]);
+      await session.load(image, '.txt');
+      await session.save();
+      expect(await caption.readAsBytes(), [0xff]);
+      session.applyTag('unsafe');
+      session.captionController.text = 'replacement';
+      await Future<void>.delayed(
+        EditorSession.autoSaveDelay + const Duration(milliseconds: 50),
+      );
+      expect(await session.flush(), isTrue);
+      expect(session.saveState, SaveState.error);
+      expect(session.captionController.text, isEmpty);
+      expect(await caption.readAsBytes(), [0xff]);
+      await caption.writeAsString('');
+      await session.load(image, '.txt');
+      session.applyTag('safe');
+      await session.save();
+      expect(await caption.readAsString(), 'safe');
+    },
+  );
 
   test('a failed save keeps the edit and reports the error', () async {
     final session = EditorSession(store: const _ReadOnlyStore())

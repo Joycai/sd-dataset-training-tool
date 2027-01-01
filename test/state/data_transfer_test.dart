@@ -7,12 +7,15 @@ import 'package:dataset_training_tool/models/tag_dictionary.dart';
 import 'package:dataset_training_tool/models/tag_translation.dart';
 import 'package:dataset_training_tool/services/danbooru_api.dart';
 import 'package:dataset_training_tool/services/danbooru_meta_service.dart';
+import 'package:dataset_training_tool/services/llm/openai_compat_client.dart';
 import 'package:dataset_training_tool/services/settings_service.dart';
 import 'package:dataset_training_tool/services/tag_dictionary_service.dart';
 import 'package:dataset_training_tool/services/tag_translation_service.dart';
 import 'package:dataset_training_tool/state/app_state.dart';
 import 'package:dataset_training_tool/state/data_transfer.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -378,29 +381,71 @@ void main() {
       expect(report.presetsUpdated, 1);
     });
 
-    test(
-      'a key-stripped export never blanks a key that is already here',
-      () async {
-        final source = await freshState();
-        await source.updateLlmProviders([provider]);
-        final bundle = DataBundle.decode(
-          (await DataTransfer(source).collect(
-            sections: {DataSection.llm},
-            includeApiKeys: false,
-          )).encode(),
-        );
+    for (final mode in DataImportMode.values) {
+      test(
+        'cross-origin $mode import keeps credentials on their own host',
+        () async {
+          final overwrite = mode == DataImportMode.overwrite;
+          final source = await freshState();
+          await source.updateLlmProviders([
+            provider.copyWith(
+              baseUrl: 'https://second.test/v1',
+              apiKey: 'fake-import',
+            ),
+          ]);
+          final bundle = DataBundle.decode(
+            (await DataTransfer(source).collect(
+              sections: {DataSection.llm},
+              includeApiKeys: !overwrite,
+            )).encode(),
+          );
+          final target = await freshState();
+          await target.updateLlmProviders([
+            provider.copyWith(
+              baseUrl: 'https://first.test/v1',
+              apiKey: overwrite ? 'fake-previous' : '',
+            ),
+          ]);
+          await DataTransfer(
+            target,
+          ).apply(bundle, sections: {DataSection.llm}, mode: mode);
+          await target.loadSettings();
+          final requests = <http.Request>[];
+          final client = OpenAiCompatClient(
+            clientFactory: () => MockClient((r) async {
+              requests.add(r);
+              return http.Response('{"choices":[]}', 200);
+            }),
+          );
+          addTearDown(client.dispose);
+          await client.probe(target.activeLlmProfile!);
+          expect(
+            requests.single.url.host,
+            overwrite ? 'second.test' : 'first.test',
+          );
+          expect(requests.single.headers['Authorization'], isNull);
+        },
+      );
+    }
+    test('a key-stripped export keeps a key on the same origin', () async {
+      final source = await freshState();
+      await source.updateLlmProviders([provider]);
+      final bundle = DataBundle.decode(
+        (await DataTransfer(
+          source,
+        ).collect(sections: {DataSection.llm}, includeApiKeys: false)).encode(),
+      );
 
-        final target = await freshState();
-        await target.updateLlmProviders([provider]);
-        await DataTransfer(target).apply(
-          bundle,
-          sections: {DataSection.llm},
-          mode: DataImportMode.overwrite,
-        );
+      final target = await freshState();
+      await target.updateLlmProviders([provider]);
+      await DataTransfer(target).apply(
+        bundle,
+        sections: {DataSection.llm},
+        mode: DataImportMode.overwrite,
+      );
 
-        expect(target.llmProviders.single.apiKey, 'sk-secret');
-      },
-    );
+      expect(target.llmProviders.single.apiKey, 'sk-secret');
+    });
 
     test('neither mode deletes anything the file does not mention', () async {
       final bundle = await conflictingBundle();

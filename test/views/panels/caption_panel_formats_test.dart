@@ -186,4 +186,81 @@ void main() {
     expect(session.captionController.text, 'A girl smiles.');
     expect(find.text('She wears a red hat, outdoors.'), findsNothing);
   });
+
+  testWidgets(
+    'a sentence draft survives leaving and rebuilding the structured tab',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final session = await open(
+        tester,
+        '.ntxt',
+        'First.',
+        CaptionFormat.prose,
+      );
+      await tester.enterText(find.byType(TextField), 'Next.');
+      await tester.tap(find.text('Text'));
+      await tester.pumpAndSettle();
+      expect(session.captionController.text, 'First.');
+      await tester.tap(find.text('Sentences'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Next.'), findsOneWidget);
+      await tester.tap(find.byType(TextField));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(session.tags, ['First.', 'Next.']);
+    },
+  );
+
+  testWidgets('editing the second identical sentence preserves the first', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final session = await open(
+      tester,
+      '.ntxt',
+      'Same. Same.',
+      CaptionFormat.prose,
+    );
+    await tester.tap(find.text('Same.').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Changed.',
+    );
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(session.tags, ['Same.', 'Changed.']);
+  });
+
+  testWidgets('a stale edit dialog cannot write to a reloaded caption', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final session = await open(tester, '.ntxt', 'First.', CaptionFormat.prose);
+    await tester.tap(find.text('First.'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Stale.',
+    );
+    await tester.runAsync(
+      () => session.load(image, '.ntxt', format: CaptionFormat.prose),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(session.tags, ['First.']);
+  });
 }

@@ -234,6 +234,26 @@ void main() {
       expect(find.text('applied'), findsNothing);
     });
 
+    testWidgets(
+      'add all imports only matching unknown tags and updates the raw count',
+      (tester) async {
+        await tester.pumpWidget(harness());
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('New 2'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'stranger');
+        await tester.pumpAndSettle();
+        expect(find.text('New 2'), findsOneWidget);
+        expect(find.text('applied'), findsNothing);
+        await tester.tap(find.text('Add all'));
+        await tester.pumpAndSettle();
+        expect(appState.commonTags, contains('stranger'));
+        expect(appState.commonTags, isNot(contains('applied')));
+        expect(find.text('New 1'), findsOneWidget);
+        expect(find.text('Add all'), findsNothing);
+      },
+    );
+
     testWidgets('a filter with nothing left says so', (tester) async {
       await appState.addCommonTags(['alpha']);
 
@@ -324,6 +344,91 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
 
+      expect(find.text('3 tags selected'), findsOneWidget);
+    });
+
+    testWidgets('shift-click skips folded groups when deleting a range', (
+      tester,
+    ) async {
+      final first = await appState.createTagGroup('First', 0xFF6A9BDD);
+      final middle = await appState.createTagGroup('Middle', 0xFF6A9BDD);
+      await appState.addCommonTags(['a', 'b', 'c']);
+      await appState.moveTagsToGroup(['a'], first.id);
+      await appState.moveTagsToGroup(['b'], middle.id);
+      await appState.setTagGroupCollapsed(middle.id, true);
+      await tester.pumpWidget(harness(width: 520));
+      await tester.pumpAndSettle();
+      await enterOrganize(tester);
+      expect(find.text('b'), findsNothing);
+      await tester.tap(find.text('a'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(find.text('c'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('2 tags selected'), findsOneWidget);
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(appState.commonTags, ['b']);
+    });
+
+    testWidgets(
+      'shift range tracks the rendered rows after expanding a group',
+      (tester) async {
+        final group = await appState.createTagGroup('Long', 0xFF6A9BDD);
+        final tags = [for (var i = 0; i < 12; i++) 'tag_number_$i'];
+        await appState.addCommonTags([...tags, 'end']);
+        await appState.moveTagsToGroup(tags, group.id);
+        await tester.pumpWidget(harness());
+        await tester.pumpAndSettle();
+        await enterOrganize(tester);
+        final visible = tags
+            .where((tag) => find.text(tag).hitTestable().evaluate().isNotEmpty)
+            .length;
+        expect(visible, inInclusiveRange(1, tags.length - 1));
+        await tester.tap(find.text(tags.first));
+        await tester.pumpAndSettle();
+        Future<void> selectRange() async {
+          await tester.ensureVisible(find.text('end'));
+          await tester.pumpAndSettle();
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.tap(find.text('end'));
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+        }
+
+        await selectRange();
+        expect(find.text('${visible + 1} tags selected'), findsOneWidget);
+        await tester.tap(find.textContaining('more'));
+        await tester.pumpAndSettle();
+        await selectRange();
+        expect(find.text('${tags.length + 1} tags selected'), findsOneWidget);
+      },
+    );
+
+    testWidgets('returning to a shorter library forgets its old row cap', (
+      tester,
+    ) async {
+      final tags = [for (var i = 0; i < 12; i++) 'tag_number_$i'];
+      await appState.addCommonTags(['a', 'b', 'c', ...tags]);
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await enterOrganize(tester);
+      expect(find.textContaining('more'), findsOneWidget);
+      await tester.tap(find.text('a'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PanelTab).at(1));
+      await tester.pumpAndSettle();
+      await appState.removeCommonTags(tags);
+      await tester.tap(find.byType(PanelTab).at(0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('more'), findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(find.text('c'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
       expect(find.text('3 tags selected'), findsOneWidget);
     });
 

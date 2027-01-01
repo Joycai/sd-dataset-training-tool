@@ -81,7 +81,7 @@ class RewriteResult {
 }
 
 /// One caption file a batch rewrite could not read or write.
-class RewriteFailure {
+class RewriteFailure implements Exception {
   const RewriteFailure({required this.captionPath, required this.error});
 
   final String captionPath;
@@ -114,9 +114,15 @@ class BatchRewriteResult {
 /// leaves the dataset half-reverted with the operation gone from the stack,
 /// so failures travel back and the operation stays put (see [TagOps.undo]).
 class ReplayResult {
-  const ReplayResult({required this.restored, required this.failures});
+  const ReplayResult({
+    required this.restored,
+    required this.failures,
+    this.conflicts = 0,
+  });
 
-  const ReplayResult.none() : restored = 0, failures = const [];
+  const ReplayResult.none() : restored = 0, conflicts = 0, failures = const [];
+
+  final int conflicts;
 
   /// Number of caption files written back.
   final int restored;
@@ -129,6 +135,41 @@ class ReplayResult {
   /// the files that failed (the ones that succeeded already hold the text
   /// this replay wanted, so they are no-ops).
   bool get retryable => failures.isNotEmpty;
+}
+
+/// Capture before flushing the editor. A new scan invalidates this target
+/// immediately, even when it ultimately selects the same extension.
+class _CaptionTarget {
+  _CaptionTarget(this.dataset)
+    : generation = dataset.generation,
+      extension = dataset.captionExtension,
+      format = dataset.captionFormat,
+      loading = dataset.isLoading;
+
+  final DatasetState dataset;
+  final int generation;
+  final String extension;
+  final CaptionFormat format;
+  final bool loading;
+
+  bool get stale => loading || generation != dataset.generation;
+
+  // Preserve the calling agent's cancellation while also protecting the
+  // store's final pre-rename check for manual operations without an agent.
+  OperationContext guard() {
+    final parent = OperationContext.current;
+    return OperationContext(
+      cancelled: () => stale,
+      invalidReason: () => parent?.reason,
+      cancelSignal: parent?.cancelSignal,
+      writeAuthorized: parent?.writeAuthorized ?? false,
+    );
+  }
+
+  RewriteFailure get interrupted => RewriteFailure(
+    captionPath: extension,
+    error: 'caption target changed during rewrite',
+  );
 }
 
 /// Dataset-wide caption rewrites — delete / replace / insert next to a tag —
@@ -153,7 +194,8 @@ class TagOps extends ChangeNotifier {
   final int maxHistory;
 
   /// Awaited before any disk mutation; the workbench flushes the editor
-  /// session here so pending edits are not silently overwritten.
+  /// session here so pending edits are not silently overwritten. Throw a
+  /// [RewriteFailure] to abort and report a failed save to the caller.
   Future<void> Function()? beforeMutate;
 
   /// Reports every image whose caption file was rewritten, so the currently
@@ -377,41 +419,57 @@ class TagOps extends ChangeNotifier {
     String text, {
     required String label,
   }) async {
-    if (_busy) return const RewriteResult.busy();
+    if (_busy || dataset.isLoading) return const RewriteResult.busy();
+    final target = _CaptionTarget(dataset);
     _busy = true;
     notifyListeners();
     final RewriteResult result;
     try {
-      result = await _rewriteOneLocked(imagePath, text, label);
+      result = await _rewriteOneLocked(imagePath, text, label, target);
+    } on RewriteFailure catch (failure) {
+      return RewriteResult.failed(failure.toString());
     } finally {
       _busy = false;
       notifyListeners();
     }
-    if (result.written) onCaptionsChanged?.call({imagePath});
+    if (result.written) dataset.publishCaptionWrites();
     return result;
   }
+
+  Future<void> _writeIfCurrent(String path, String before, String after) =>
+      dataset.store.withCaptionWriter(path, () async {
+        if ((await dataset.store.readCaption(path) ?? '') != before) {
+          throw StateError('caption changed during rewrite');
+        }
+        await dataset.store.writeCaption(path, after);
+      });
 
   /// The body of [rewriteOne], run with [_busy] already held.
   Future<RewriteResult> _rewriteOneLocked(
     String imagePath,
     String text,
     String label,
+    _CaptionTarget target,
   ) async {
     await beforeMutate?.call();
-    final captionPath = dataset.captionPathFor(imagePath);
+    if (target.stale) throw target.interrupted;
+    final captionPath = captionPathOf(imagePath, target.extension);
     final String before;
     try {
       before = await dataset.store.readCaption(captionPath) ?? '';
     } catch (e) {
       return RewriteResult.failed('cannot read "$captionPath": $e');
     }
+    if (target.stale) throw target.interrupted;
     if (before == text) return const RewriteResult.unchanged();
     try {
-      await dataset.store.writeCaption(captionPath, text);
+      await target.guard().run(
+        () => _writeIfCurrent(captionPath, before, text),
+      );
     } catch (e) {
       return RewriteResult.failed('cannot write "$captionPath": $e');
     }
-    dataset.updateCaptionText(imagePath, text);
+    dataset.queueCaptionWrite(captionPath, text, onCaptionsChanged);
     _recordUndo(
       TagOperation(
         label: label,
@@ -451,15 +509,17 @@ class TagOps extends ChangeNotifier {
   void pushOperation(TagOperation op, {bool syncActiveCaptions = false}) {
     if (op.edits.isEmpty) return;
     _recordUndo(op);
-    final applied = <String, String>{
-      if (syncActiveCaptions)
-        for (final e in op.edits)
-          if (e.captionPath == dataset.captionPathFor(e.imagePath))
-            e.imagePath: e.after,
-    };
-    if (applied.isNotEmpty) dataset.updateCaptionTexts(applied);
+    if (syncActiveCaptions) {
+      for (final edit in op.edits) {
+        dataset.queueCaptionWrite(
+          edit.captionPath,
+          edit.after,
+          onCaptionsChanged,
+        );
+      }
+      dataset.publishCaptionWrites();
+    }
     notifyListeners();
-    if (applied.isNotEmpty) onCaptionsChanged?.call(applied.keys.toSet());
   }
 
   /// Restores every file of the most recent operation. When some file cannot
@@ -489,16 +549,20 @@ class TagOps extends ChangeNotifier {
     bool createMissing = false,
   }) async {
     if (_busy) return const BatchRewriteResult.none();
+    final target = _CaptionTarget(dataset);
+    if (target.stale) {
+      return BatchRewriteResult(changed: 0, failures: [target.interrupted]);
+    }
     // A flat tag list cannot be joined back into a JSON document, so a
     // tag-level rewrite would replace every JSON caption with comma text.
     // Refusing up front (as failures, so callers report it) is the only
     // non-destructive answer.
-    if (dataset.captionFormat == CaptionFormat.json) {
+    if (target.format == CaptionFormat.json) {
       return BatchRewriteResult(
         changed: 0,
         failures: [
           RewriteFailure(
-            captionPath: dataset.captionExtension,
+            captionPath: target.extension,
             error:
                 'the active caption type is JSON; tag operations need a '
                 'tag-style caption type',
@@ -506,15 +570,19 @@ class TagOps extends ChangeNotifier {
         ],
       );
     }
+    final inputs = files ?? dataset.scopedFiles;
+    final visited = <String>{};
+    final writes = target.guard();
     _busy = true;
     notifyListeners();
     final edits = <CaptionEdit>[];
     final failures = <RewriteFailure>[];
     try {
       await beforeMutate?.call();
-      for (final file in files ?? dataset.scopedFiles) {
-        if (OperationContext.stopped) break;
-        final captionPath = dataset.captionPathFor(file.path);
+      for (final file in inputs) {
+        if (writes.reason != null) break;
+        final captionPath = captionPathOf(file.path, target.extension);
+        if (!visited.add(captionPath)) continue;
         final String? existing;
         try {
           existing = await dataset.store.readCaption(captionPath);
@@ -524,14 +592,15 @@ class TagOps extends ChangeNotifier {
           );
           continue;
         }
+        if (writes.reason != null) break;
         if (existing == null && !createMissing) continue;
         final before = existing ?? '';
-        final parts = parseCaptionText(before, format: dataset.captionFormat);
+        final parts = parseCaptionText(before, format: target.format);
         // An Anima Tag caption's natural-language tail is not a tag: it must
         // not be matched by a replace, land in a sort bucket, or push an
         // "insert at the end" past itself. Holding it aside means every
         // transform below sees a plain tag list and cannot reach it.
-        final split = dataset.captionFormat == CaptionFormat.animaTag
+        final split = target.format == CaptionFormat.animaTag
             ? splitAnimaParts(parts)
             : (tags: parts, nl: null);
         final tags = split.tags;
@@ -541,15 +610,17 @@ class TagOps extends ChangeNotifier {
         // separators.
         if (rewritten == null || listEquals(rewritten, tags)) continue;
         final next = [...rewritten, if (nl != null) '$animaNlPrefix$nl'];
-        final after = joinCaptionText(next, format: dataset.captionFormat);
+        final after = joinCaptionText(next, format: target.format);
         try {
-          await dataset.store.writeCaption(captionPath, after);
+          await writes.run(() => _writeIfCurrent(captionPath, before, after));
         } catch (e) {
+          if (target.stale) break;
           failures.add(
             RewriteFailure(captionPath: captionPath, error: 'cannot write: $e'),
           );
           continue;
         }
+        dataset.queueCaptionWrite(captionPath, after, onCaptionsChanged);
         edits.add(
           CaptionEdit(
             imagePath: file.path,
@@ -559,19 +630,17 @@ class TagOps extends ChangeNotifier {
           ),
         );
       }
+      if (target.stale) failures.add(target.interrupted);
       if (edits.isNotEmpty) {
-        dataset.updateCaptionTexts({
-          for (final e in edits) e.imagePath: e.after,
-        });
         _recordUndo(TagOperation(label: label, edits: edits));
       }
+    } on RewriteFailure catch (failure) {
+      failures.add(failure);
     } finally {
       _busy = false;
       notifyListeners();
     }
-    if (edits.isNotEmpty) {
-      onCaptionsChanged?.call({for (final e in edits) e.imagePath});
-    }
+    if (edits.isNotEmpty) dataset.publishCaptionWrites();
     return BatchRewriteResult(changed: edits.length, failures: failures);
   }
 
@@ -583,45 +652,64 @@ class TagOps extends ChangeNotifier {
     if (_busy || from.isEmpty) return const ReplayResult.none();
     _busy = true;
     notifyListeners();
-    final touched = <String>{};
     final failures = <RewriteFailure>[];
     var restored = 0;
+    var conflicts = 0;
     try {
       await beforeMutate?.call();
       // Peeked, not popped: whether the operation leaves this stack depends
       // on every file being written.
       final op = from.last;
-      final applied = <String, String>{};
       for (final edit in op.edits) {
         final text = undo ? edit.before : edit.after;
         try {
-          await dataset.store.writeCaption(edit.captionPath, text);
-          restored++;
+          // A newer manual save is not part of this operation. Keep the
+          // history entry retryable without overwriting unrelated work.
+          final expected = undo ? edit.after : edit.before;
+          await dataset.store.withCaptionWriter(edit.captionPath, () async {
+            final current = await dataset.store.readCaption(edit.captionPath);
+            if (current != null && current != expected && current != text) {
+              conflicts++;
+              failures.add(
+                RewriteFailure(
+                  captionPath: edit.captionPath,
+                  error: 'caption changed since the recorded operation',
+                ),
+              );
+              return;
+            }
+            if (current != text) {
+              await dataset.store.writeCaption(edit.captionPath, text);
+            }
+            dataset.queueCaptionWrite(
+              edit.captionPath,
+              text,
+              onCaptionsChanged,
+            );
+            restored++;
+          });
         } catch (e) {
           failures.add(
             RewriteFailure(captionPath: edit.captionPath, error: '$e'),
           );
           continue;
         }
-        // An edit can target a non-active caption type (the assistant's
-        // variant writes); its text must not enter the active caption state.
-        if (edit.captionPath == dataset.captionPathFor(edit.imagePath)) {
-          applied[edit.imagePath] = text;
-          touched.add(edit.imagePath);
-        }
       }
-      dataset.updateCaptionTexts(applied);
       if (failures.isEmpty) {
         from.removeLast();
         to.add(op);
       }
+    } on RewriteFailure catch (failure) {
+      failures.add(failure);
     } finally {
       _busy = false;
       notifyListeners();
     }
-    if (touched.isNotEmpty) {
-      onCaptionsChanged?.call(touched);
-    }
-    return ReplayResult(restored: restored, failures: failures);
+    dataset.publishCaptionWrites();
+    return ReplayResult(
+      restored: restored,
+      failures: failures,
+      conflicts: conflicts,
+    );
   }
 }

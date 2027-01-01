@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -66,6 +67,29 @@ class DatasetStore {
     final file = File(captionPath);
     if (!await file.exists()) return null;
     return file.readAsString();
+  }
+
+  // Serialize the editor, batch writers and replay per destination. A history
+  // check and its write must not be separated by a newer editor save.
+  static final _writers = <String, Future<void>>{};
+
+  Future<T> withCaptionWriter<T>(
+    String path,
+    Future<T> Function() action,
+  ) async {
+    final previous = _writers[path];
+    final done = Completer<void>();
+    _writers[path] = done.future;
+    try {
+      if (previous != null) await previous;
+      OperationContext.check();
+      return await action();
+    } finally {
+      done.complete();
+      if (identical(_writers[path], done.future)) {
+        unawaited(_writers.remove(path));
+      }
+    }
   }
 
   /// Creates or overwrites the caption file. The text is written to a

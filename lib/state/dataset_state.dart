@@ -46,6 +46,8 @@ class DatasetState extends ChangeNotifier {
   // Path index over _files: [selectedFile] is read from per-row builders, so
   // it must not scan the list. Rebuilt wherever _files is assigned.
   Map<String, File> _fileByPath = {};
+  // Different image extensions can share the same sidecar.
+  final _imagesByCaption = <String, List<String>>{};
   final Map<String, bool> _hasCaption = {};
   final Map<String, List<String>> _tagsByPath = {};
   // Set mirror of _tagsByPath for O(1) lookups in the filter evaluation.
@@ -147,6 +149,21 @@ class DatasetState extends ChangeNotifier {
     _tagCountsCache = null;
     _invalidateDerived();
     notifyListeners();
+  }
+
+  /// Restore an unsaved image and its scope in one notification. A failed
+  /// switch to another subdirectory must not leave a hidden selection.
+  void restoreSelection(String path, String? previousScope) {
+    if (!_fileByPath.containsKey(path)) return;
+    if (!_inScope(path)) {
+      _activeSubdirectory = _dirByPath[path] == previousScope
+          ? previousScope
+          : null;
+      _scopedCache = null;
+      _tagCountsCache = null;
+      _invalidateDerived();
+    }
+    select(path);
   }
 
   int get totalCount => scopedFiles.length;
@@ -323,10 +340,57 @@ class DatasetState extends ChangeNotifier {
     return visible[next];
   }
 
+  // A scan invalidates future writes immediately, but it may still be
+  // rejected. Keep *completed* writes until we know which index survived.
+  // Keying by full caption path keeps independent types separate and lets
+  // a later save supersede a pending undo of the same file.
+  final _pendingWrites = <String, (String, ValueChanged<Set<String>>?)>{};
+
+  /// The current editor may be showing an old copy while the batch continues.
+  void Function(String captionPath, String text)? onCaptionCommitted;
+
+  void queueCaptionWrite(
+    String caption,
+    String text,
+    ValueChanged<Set<String>>? onChanged,
+  ) {
+    _pendingWrites[caption] = (text, onChanged);
+    onCaptionCommitted?.call(caption, text);
+  }
+
+  void publishCaptionWrites() {
+    if (!_isLoading) _publishPendingWrites();
+  }
+
+  void _publishPendingWrites({bool notifyScan = false}) {
+    final callbacks = <ValueChanged<Set<String>>, Set<String>>{};
+    var changed = false;
+    for (final entry in _pendingWrites.entries) {
+      final images = _imagesByCaption[entry.key];
+      if (images == null) continue;
+      final (text, callback) = entry.value;
+      for (final image in images) {
+        changed = _applyCaptionText(image, text) || changed;
+      }
+      if (callback != null) (callbacks[callback] ??= {}).addAll(images);
+    }
+    _pendingWrites.clear();
+    if (changed) {
+      _tagCountsCache = null;
+      _invalidateDerived();
+    }
+    if (changed || notifyScan) notifyListeners();
+    callbacks.forEach((callback, images) => callback(images));
+  }
+
   /// Called after a caption write so the status dot, the filter counts and
   /// the dataset tag index follow the file on disk without a rescan.
   void updateCaptionText(String imagePath, String text) {
-    if (!_applyCaptionText(imagePath, text)) return;
+    final target = captionPathFor(imagePath);
+    if (_isLoading || _pendingWrites.containsKey(target)) {
+      _pendingWrites[target] = (text, null);
+    }
+    if (!_applySharedCaption(imagePath, text)) return;
     _tagCountsCache = null;
     _invalidateDerived();
     notifyListeners();
@@ -337,12 +401,21 @@ class DatasetState extends ChangeNotifier {
   void updateCaptionTexts(Map<String, String> textByPath) {
     var changed = false;
     textByPath.forEach((path, text) {
-      changed = _applyCaptionText(path, text) || changed;
+      changed = _applySharedCaption(path, text) || changed;
     });
     if (!changed) return;
     _tagCountsCache = null;
     _invalidateDerived();
     notifyListeners();
+  }
+
+  bool _applySharedCaption(String imagePath, String text) {
+    final paths = _imagesByCaption[captionPathFor(imagePath)] ?? [imagePath];
+    var changed = false;
+    for (final path in paths) {
+      changed = _applyCaptionText(path, text) || changed;
+    }
+    return changed;
   }
 
   bool _applyCaptionText(String imagePath, String text) {
@@ -358,11 +431,14 @@ class DatasetState extends ChangeNotifier {
     return true;
   }
 
-  Future<void> scan({
+  /// [beforeCommit] prepares the editor against a staged scan. A failed
+  /// save discards the staged index, retaining the old type and selection.
+  Future<bool> scan({
     required String directoryPath,
     required bool recursive,
     required String captionExtension,
     CaptionFormat captionFormat = CaptionFormat.tags,
+    Future<bool> Function(File? selected)? beforeCommit,
   }) async {
     final generation = ++_scanGeneration;
     _isLoading = true;
@@ -392,7 +468,19 @@ class DatasetState extends ChangeNotifier {
     }
 
     // A newer scan superseded this one while it was reading the disk.
-    if (generation != _scanGeneration) return;
+    if (generation != _scanGeneration) return false;
+    if (beforeCommit != null) {
+      final selected = captioned.containsKey(_selectedPath)
+          ? selectedFile
+          : null;
+      final ready = await beforeCommit(selected);
+      if (generation != _scanGeneration) return false;
+      if (!ready) {
+        _isLoading = false;
+        _publishPendingWrites(notifyScan: true);
+        return false;
+      }
+    }
 
     found.sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
     _files = found;
@@ -421,6 +509,10 @@ class DatasetState extends ChangeNotifier {
     _tagCountsCache = null;
     _invalidateDerived();
     _captionExtension = captionExtension;
+    _imagesByCaption.clear();
+    for (final image in found) {
+      (_imagesByCaption[captionPathFor(image.path)] ??= []).add(image.path);
+    }
     _captionFormat = captionFormat;
     _isLoading = false;
     _error = error;
@@ -428,7 +520,8 @@ class DatasetState extends ChangeNotifier {
         (!captioned.containsKey(_selectedPath) || !_inScope(_selectedPath!))) {
       _selectedPath = null;
     }
-    notifyListeners();
+    _publishPendingWrites(notifyScan: true);
+    return true;
   }
 
   /// An image's directory relative to the dataset root, `/`-separated so the
@@ -455,8 +548,12 @@ class DatasetState extends ChangeNotifier {
 
   void clear() {
     _scanGeneration++;
+    _pendingWrites.clear();
     _files = [];
     _fileByPath = {};
+    _imagesByCaption.clear();
+    _captionExtension = '.txt';
+    _captionFormat = CaptionFormat.tags;
     _hasCaption.clear();
     _tagsByPath.clear();
     _tagSetsByPath.clear();
