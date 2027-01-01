@@ -1,5 +1,6 @@
 """Exercise real Flask routes and wire dataclasses without importing model weights."""
 
+import ast
 import base64
 import importlib
 import sys
@@ -9,6 +10,17 @@ from types import SimpleNamespace
 from unittest import mock
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
+
+
+def literal_setting(source, name):
+    """Read catalog values without importing torch or downloading weights."""
+    tree = ast.parse((SERVER_DIR / source).read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == name for target in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{name} missing from {source}")
 
 
 class HttpContractTest(unittest.TestCase):
@@ -25,7 +37,7 @@ class HttpContractTest(unittest.TestCase):
         cls.enterClassContext(mock.patch.dict(sys.modules, {
             "models": catalog,
             "modules.translators.seed_x_translator": SimpleNamespace(
-                LANGUAGES={"English": "en", "Chinese": "zh"},
+                LANGUAGES=literal_setting("modules/translators/seed_x_translator.py", "LANGUAGES"),
             ),
         }))
         cls.enterClassContext(mock.patch.object(sys, "path", [str(SERVER_DIR), *sys.path]))
@@ -85,6 +97,109 @@ class HttpContractTest(unittest.TestCase):
                 self.translator.start.assert_called_once_with({}, skip_online=offline)
                 self.translator.translate.assert_called_once_with("white cat", "English", "Chinese")
                 self.assertEqual(body["TranslatedText"], "白猫")
+
+    def test_documented_requests_use_registered_routes_and_models(self):
+        """Replay the actual HTTP scratch file, keeping Flask and codecs real."""
+        import io
+        import json
+        import re
+        from urllib.parse import urlsplit
+
+        from PIL import Image
+        from modules import cmd_args, settings
+
+        def models_for(name, kind, predict=None):
+            entries = {}
+            for index, repo in enumerate(literal_setting("models.py", name)):
+                model = mock.Mock(type=kind, repo_name=repo, video_supported=False)
+                if kind == "wd":
+                    model.threshold = thresholds[index]
+                model.predict.side_effect = predict
+                model.translate.return_value = "白猫"
+                entries[repo] = model
+            return entries
+
+        def tag(raw, data_type):
+            self.assertEqual(data_type, self.server.ObjectDataType.IMAGE_BYTE_ARRAY)
+            with Image.open(io.BytesIO(raw)) as image:
+                image.load()
+            return {"sample": 0.95}
+
+        thresholds = literal_setting("models.py", "WD_TAGGER_THRESHOLDS")
+        models = self.server.models
+        self.enterContext(mock.patch.multiple(
+            models, create=True, MODEL_METADATA={}, MODEL_CATEGORIES=literal_setting("models.py", "MODEL_CATEGORIES"),
+            INTERROGATOR_MAP=models_for("WD_TAGGER_NAMES", "wd", tag),
+            EDITOR_MAP=models_for("BG_REMOVAL", "rmbg2", lambda image: image.convert("RGBA")),
+            TRANSLATOR_MAP=models_for("SEED_X", "seedx"),
+        ))
+        self.enterContext(mock.patch.object(settings, "current", settings.DEFAULT))
+        self.addCleanup(self.server._runtime._started.clear)
+        with mock.patch.object(sys, "argv", ["main.py"]):
+            defaults = cmd_args.get_args()
+
+        seen = set()
+        source = (SERVER_DIR / "test.http").read_text(encoding="utf-8")
+        for section in re.split(r"^###.*$", source, flags=re.MULTILINE):
+            request = "\n".join(line for line in section.splitlines() if not line.startswith("#")).strip()
+            if not request:
+                continue
+            head, _, body = request.partition("\n\n")
+            line, *headers = head.splitlines()
+            method, url = line.split()
+            route = urlsplit(url)
+            with self.subTest(request=line):
+                self.assertEqual((route.scheme, route.hostname, route.port),
+                                 ("http", defaults.host, defaults.port))
+                path = route.path
+                seen.add((method, path))
+                if method == "POST":
+                    self.assertIn("Content-Type: application/json", headers)
+                    payload = json.loads(body)
+                    if path == "/interrogateimage":
+                        self.assertTrue(payload["Models"])
+                        self.assertEqual(payload["DataType"], 1)
+                    if path in ("/interrogateimage", "/editimage"):
+                        self.assertTrue(payload["FileName"])
+                response = self.client.open(
+                    route.path + ("?" + route.query if route.query else ""),
+                    method=method, data=body, headers=[h.split(": ", 1) for h in headers],
+                )
+                self.assertEqual(response.status_code, 200, response.data)
+                result = response.get_json()
+                if path in ("/getconfig", "/listmodelsbytype"):
+                    self.assertTrue(result["Interrogators"])
+                    if path == "/listmodelsbytype":
+                        self.assertEqual(result["Editors"], [])
+                        self.assertEqual(result["Translators"], [])
+                elif path == "/translate":
+                    self.assertTrue(result["Success"], result)
+                    self.assertEqual(result["TranslatedText"], "白猫")
+                elif path == "/setcustomsystemprompt":
+                    self.assertEqual(result, {})
+                    self.assertEqual(settings.current.custom_system_prompt, payload["Prompt"])
+                elif path.startswith("/v1/"):
+                    self.assertEqual(result["version"], 1)
+                    if path.endswith("/foreground"):
+                        self.assertEqual(result["mime_type"], "image/png")
+                        self.assertIn("foreground_bounds", result)
+                    else:
+                        self.assertTrue(result["foreground_models"])
+                else:
+                    self.assertTrue(result["Success"], result)
+                    if path == "/interrogateimage":
+                        self.assertEqual(result["Result"][0]["Tags"][0]["Tag"], "sample")
+                    if path == "/editimage":
+                        with Image.open(io.BytesIO(base64.b64decode(result["Image"]))) as image:
+                            self.assertEqual(image.mode, "RGBA")
+
+        expected = {(method, rule.rule) for rule in self.server.app.url_map.iter_rules()
+                    if rule.endpoint != "static" and rule.rule != "/setcustomsustemprompt"
+                    for method in rule.methods & {"GET", "POST"}}
+        self.assertEqual(seen, expected)
+        alias = self.client.post("/setcustomsustemprompt", json={"Prompt": "legacy"})
+        self.assertEqual(alias.status_code, 200)
+        self.assertEqual(settings.current.custom_system_prompt, "legacy")
 
     def wd_backend(self):
         """Use both real WD layers, replacing only heavyweight dependencies."""

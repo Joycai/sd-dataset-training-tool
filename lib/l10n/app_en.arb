@@ -882,7 +882,7 @@
   "agentConfirmAllowAll": "Allow all this conversation",
   "agentConfirmReject": "Reject",
   "agentTokenCapTitle": "Conversation token budget",
-  "agentTokenCapDesc": "Stops a conversation once it has spent this many tokens. Every turn re-sends the whole history, so batch work spends it fast — raise it, or start a new conversation when it runs out. Applies to the next conversation.",
+  "agentTokenCapDesc": "Limit total tokens used per conversation, starting with the next one. Each request may compact history and keeps at most the 4 most recent images.",
   "agentTokenCapUnlimited": "No limit",
   "agentTokenCapNotice": "This conversation reached its token budget. Start a new conversation, or raise the budget in Settings.",
   "agentTokensUsedOfCap": "{used} / {cap} tokens used this conversation",
@@ -903,7 +903,7 @@
   "agentToolPackMergeRulesDesc": "Propose merge rules from a character's reference images. Only the character sheet workflow uses this.",
 
   "agentConfirmWritesTitle": "Confirm writes",
-  "agentConfirmWritesDesc": "Ask before the assistant modifies caption files; every change stays undoable either way",
+  "agentConfirmWritesDesc": "Unless you select “Allow all this conversation”, ask before the assistant edits captions, deletes library tags or groups, or applies or undoes image operations. Caption undo excludes tag library and dictionary changes.",
 
   "promptPresetsTitle": "Prompt presets",
   "promptPresetsDesc": "Save prompts you use often and drop them into the assistant's input with one click",
@@ -1492,7 +1492,7 @@
   "dataExportDesc": "Save your AI backends, tag library and prompt presets to one file",
   "dataExportAction": "Export…",
   "dataImportTitle": "Import data",
-  "dataImportDesc": "Restore from an export file; nothing already here is deleted",
+  "dataImportDesc": "Restore from an export. If the provider origin changes and the file has no matching API key, the old key is cleared. Enter the key for the new address.",
   "dataImportAction": "Import…",
 
   "dataExportDialogTitle": "Export data",

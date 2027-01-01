@@ -4,10 +4,11 @@
 
 Dataset Toolkit is a Flutter desktop app for editing image datasets and captions,
 with an optional Python AI backend in `AiApiServer/`. This file is the repository
-entry point for Codex. Read `docs/ARCHITECTURE.md` for layer boundaries and
+entry point for Codex. [Developer guide / 开发指南](docs/README.md) links
+the current documentation. Read `docs/ARCHITECTURE.md` for layer boundaries and
 `docs/ENVIRONMENT_GUIDE.md` for platform setup when relevant to the task.
-Existing `docs/plans/` documents provide design context; verify their status
-against current code before treating old checklists as unfinished work.
+The [plan index / 计划索引](docs/plans/README.md) maps historical records to
+current guidance. Verify old checklists against the code before acting on them.
 
 ## Toolchain and validation
 
@@ -32,6 +33,12 @@ Run focused tests during development, then the full gate for app changes before
 handoff. For documentation or agent configuration changes, validate paths,
 configuration syntax, and affected skill scripts; app tests are needed only if
 those changes affect app behavior or build checks. Report unavailable checks.
+
+Follow [Testing / 测试指南](docs/TESTING.md) for async test conventions, backend
+validation and the documentation workflow. For documentation changes, run
+`python tool/check_docs.py`, its negative tests and HTTP examples as documented.
+在计划索引中登记新计划。双语首页和 Wiki 的二级标题要保留对应的章节 ID。
+Index new plans and keep paired README and wiki section IDs aligned.
 
 ## Code conventions
 

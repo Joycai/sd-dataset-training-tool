@@ -1,18 +1,15 @@
-# Welcome to the DataSet Training Tool Wiki!
+# Dataset Toolkit user guide
 
-Hello! This is the official user guide for the DataSet Training Tool.
+[简体中文](Home-CN.md) · [Project home](../README.en.md) · [Development and deployment](../docs/README.md)
 
-This tool is designed to provide an efficient and intuitive interface to help you quickly create and manage caption files for your image datasets. Whether you are an AI researcher, developer, or data annotator, this tool can significantly boost your productivity.
+<!-- section: navigation -->
+## Find a task
 
-## Navigation
+| What you want to do | Start here |
+| --- | --- |
+| Install the app, open a folder and save your first caption | [Getting started](Getting-Started-EN.md) |
+| Filter images, edit four caption formats, organize tags and use AI | [Usage guide](Usage-Guide-EN.md) |
+| Configure autosave, models, keys and dictionaries or transfer settings | [Settings](Settings-EN.md) |
+| Back up before a batch, handle failed saves, undo conflicts, empty predictions and resets | [Data safety and recovery](Data-Safety-EN.md) |
 
-Please use the following links to learn how to use this tool:
-
-- **[Getting Started](Getting-Started-EN.md)**
-  - Understand the main interface and learn the basic workflow from opening images to starting your edits.
-
-- **[Usage Guide](Usage-Guide-EN.md)**
-  - Dive deep into all the advanced features, including the editor, workspace, tag management, and image preview.
-
-- **[Settings](Settings-EN.md)**
-  - Learn how to customize the tool's behavior, including language, theme, and file extensions.
+Manual captioning works offline. AI tagging uses [AiApiServer](../AiApiServer/README.md). Assistant chat uses a separately configured LLM provider.

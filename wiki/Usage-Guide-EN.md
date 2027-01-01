@@ -1,13 +1,28 @@
 # Usage Guide
 
-Shortcuts use `Ctrl` on Windows/Linux and `⌘` on macOS.
+[English Wiki](Home-EN.md) · [简体中文](使用详解-CN.md) · [Settings](Settings-EN.md) · [Data safety and recovery](Data-Safety-EN.md)
 
-This page provides a detailed look at the advanced features of the tool to help you maximize your efficiency.
+<!-- section: shortcuts -->
+## Workbench and shortcuts
 
+Drag the dividers to resize the three columns and the preview area. Toggle the side panels from the top bar. The left rail opens the navigator, tag library, dataset tags, batch tagging, dictionary and settings. On macOS use `⌘` in place of `Ctrl`.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+S` | Save the current caption |
+| `Ctrl+E` | Tag or describe the image according to the active format |
+| `Ctrl+F` / `Ctrl+D` / `Ctrl+I` | Focus library search / open dictionary / toggle assistant |
+| `←` / `→` | Previous / next image |
+| `[` / `]` | Move the insertion anchor backward / forward |
+| `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` | Undo / redo a recorded caption operation |
+
+Leave text fields before using navigation, anchor or workbench undo shortcuts. Auto-save is on by default. Switching images can still save pending edits when the timer is off.
+
+<!-- section: assets -->
 ## Left: Assets Panel
 
-- **Columns Adjustment**: Drag the slider at the top to change the number of thumbnail columns in real-time, adapting to different screen sizes and your personal preference.
-- **Include Subdirectories**: Enabling this switch will make the tool recursively scan and load images from all subfolders. Disabling it shows only images from the currently selected directory.
+- **Thumbnails**. Use the bottom slider to select 1–6 columns. One column shows filenames and status in a list. Two or more show a grid. Toggle between fitting and filling the thumbnail.
+- **Include subdirectories** in Settings enables recursive scanning. Refresh an open folder to rescan it.
 - **Subdirectory switcher**: When the scanned images are spread across more than one subfolder, a dropdown lists every directory that directly holds images (with each folder's image count). Selecting one narrows tag stats, global batch edits, and the AI assistant to that folder alone — it's an **exact match** on the image's own directory, not a recursive subtree match (a deeper nested folder shows up as its own separate entry).
 - **Refresh**: If you have added or removed images from the directory externally, click the refresh button to reload the content.
 - **Image Preview**: **Double-click** any thumbnail to open a separate preview window.
@@ -28,6 +43,7 @@ Tag filtering on the left is not a single has/lacks toggle — it's a nestable b
 - You can flip a group's AND/OR at any time, "dissolve" a sub-group back into its parent, or delete any condition or group.
 - An empty group imposes no restriction; the filter result applies live to the gallery and thumbnail grid on the left.
 
+<!-- section: caption-editor -->
 ## Center: Preview & Caption Editor
 
 The heart of the center column is the **tag view**, which powers the whole tag management system.
@@ -45,30 +61,27 @@ Every type also declares a **content format**, which is what decides how the who
 
 ### Tag Comparison System
 
-Three tag areas appear below the tag view:
+Edit image tags in the center panel. Collect and reuse tags in the library on the right.
 
 1. **Image Tags**
     - This area displays all the tags that the current image possesses.
-    - **Drag & Drop Sorting**: Long-press and drag a tag to change its order in the list. This order is synced to the top text box in real-time.
-    - **Double-Click to Edit**: Double-click a tag to rename it.
+    - **Reorder** by long-pressing and dragging a tag. Sort mode starts dragging immediately. Switch back to edit mode to edit or delete.
+    - **Edit** by clicking the tag in edit mode.
     - **Delete**: Click the `x` icon on a tag to remove it from the image.
     - **Insert anchor**: Tap the small handle beside any tag to make it the "anchor". Every tag added afterward — typed by hand, clicked from the tag library, or accepted from an AI suggestion — is inserted right after it, and the anchor then jumps onto the tag just inserted, so a whole sequence lands in click order. The anchor is remembered *by tag name* across images: switching images reactivates it if that image has a tag of the same name, and otherwise falls back to appending at the end without forgetting the remembered name; deleting the anchored tag also falls back to append-at-end for that image.
 
 2. **Common Tags**
     - This is your "master tag library" for storing the most frequently used tags across all your datasets, organized into custom-colored groups.
-    - **Smart Coloring**:
-      - **Green**: Indicates that the current image **already includes** this common tag.
-      - **Orange**: Indicates that the current image is **missing** this common tag.
-    - **Quick Add**: **Double-click** an orange tag to quickly add it to the "Image Tags" list above.
+    - **Toggle a tag** in browse mode with a single click. Check whether the image already carries it before clicking.
     - **Management**:
       - **Add (+)**: Opens a dialog for you to paste comma-separated text to **incrementally add** new common tags.
-      - **Delete (Trash Can)**: First, **single-click** to select one or more common tags (selected tags get a highlighted border), then click this button to remove them from the common library.
-      - **Import/Replace (Arrow)**: Opens a dialog for you to paste text to **completely replace** the current list of common tags.
+      - **Delete** in organize mode by selecting tags and clicking Delete at the bottom.
+      - **More** offers paste-and-replace, file import, library or group export and clearing the library. Export a backup first.
       - **Organize mode**: In organize mode, up/down arrows next to each group's header step it one position at a time through the global group order (with a slide animation); tapping a group's color dot opens either a preset-swatch palette or a full color picker. See "Living with a large library" below.
 
 3. **New Tags**
     - This area appears automatically if the current image's tags contain any that are **not** in your "Common Tags" library.
-    - **Quick Add to Library**: **Single-click** a gray "New Tag" to instantly add it to your "Common Tags" library, helping you expand and maintain your master list.
+    - **Add to the library** by clicking one new tag. Add all uses the new tags visible after filtering.
 
 ### Living with a large library
 
@@ -91,22 +104,22 @@ Once the library passes a few dozen tags, one flat wall of chips stops being use
 
 The checklist icon in the toolbar enters organize mode. Clicking a tag no longer applies it to the image — it selects it (a faint wash over the panel says the mode changed).
 
-- **Selecting**: click to toggle; hold `Shift` and click to take everything **from the last tag you clicked to this one**, across groups.
+- **Selection**. Click to toggle, or Shift-click a range of visible tags across groups. This skips collapsed groups and tags behind “more”. Earlier explicit selections can survive folding or filtering, so check the count.
 - **The bottom bar**:
   - **Move to group** — send the selection to a group in one step, or to a new group, or back out to ungrouped.
-  - **Merge into…** — collapse several near-duplicate or inconsistently spelled tags into one. The dialog lets you name the survivor (prefilled with the first selected tag) and offers **rewrite dataset captions too**: with it on, every caption in the current scope has those tags replaced by the merged one, as a **single** undoable operation. With it off, only the library changes.
+  - **Merge into…** lets you name the surviving tag, initially the first tag selected. The library merges first. **Rewrite dataset captions too** then replaces tags in captions within the current scope. Only successful caption edits enter undo history. The library stays merged even if a file write fails or you undo the caption edits.
   - **Delete** — remove the selection from the library (the dataset is untouched).
 - **Drag to file**: drag a selection straight onto any group header and drop. Empty groups show a dashed drop zone.
 - **Right-click** still works on a single tag without disturbing the selection.
 
 #### AI grouping
 
-When ungrouped tags pile up, a star button (and a "needs filing" note) appears on the Ungrouped header. It hands those tags and your existing group names to the configured AI backend, which proposes one "tag → group" pairing per tag:
+Click the star on Ungrouped and select an LLM. The app sends the tags, available translations and existing group names to that provider for suggestions.
 
 - It **reuses your existing groups** wherever it can, and only invents a category when a batch really needs one (those are marked "new").
 - Every row is **confirmed separately** — a check accepts, a cross ignores — or use "Accept all" / "Ignore all".
 - **Nothing changes until you accept it.** The model never rewrites the library and leaves you to roll it back.
-- An AI backend has to be configured in Settings first; otherwise the button says so.
+- The app estimates batch size from available context and detected output limits, reserving room for a tool response. It splits oversized batches and reports individual items that still cannot fit. Other usable suggestions remain available. Check long tags, translations and model limits before retrying. Network errors can still end the run.
 
 ### Tag Autocomplete & Your Own Tags
 
@@ -125,7 +138,7 @@ Typing a tag by hand brings up danbooru-dictionary suggestions in real time, ran
 
 ### AI Compare Mode
 
-Running AI recognition on the current image (`Ctrl+E`) shows the result side by side with the current caption in compare mode — accept or reject tags one by one, or apply everything at once; a global exit-compare control lives in the top bar. Batch "recognize only" puts results into each image's own compare mode the same way, for per-image review.
+Open **AI tagging parameters → Server URL** in the caption panel. For [AiApiServer](../AiApiServer/README.md) on this computer, use the default `http://127.0.0.1:50051`. Select a tagger, press `Ctrl+E` and compare predictions with existing tags. Accept or reject individual tags or apply them all. Batch **Recognize only** caches predictions for later review. Exit comparison mode from the top bar. Taggers offer a confidence threshold. Models are grouped by purpose and show size, language and capabilities when supplied by the server.
 
 **The model has to match the caption type**, and the check runs in both directions: picking a caption model while the caption type is tags (or Anima Tag) refuses the run with a hint to pick a tagger, exactly as picking a tagger under a prose type refuses it the other way. A description written into a tag caption would arrive as one long tag, and the next time the caption is read every comma inside that sentence becomes a tag boundary. A server that reports no model category (an older build) is trusted and runs either way.
 
@@ -133,6 +146,9 @@ Running AI recognition on the current image (`Ctrl+E`) shows the result side by 
 
 **Batch runs follow the same split.** Under a prose type the batch dialog becomes "Batch AI description" and offers only **append** and **overwrite** ("recognize only" needs the compare view and Sheet mode needs a tag rule set; both fall back to append there, while the mode you actually picked is remembered for the next tag type). Append adds the described sentences the caption does not already carry; overwrite replaces it entirely. Threshold, ignored tags and preserved tags are tag settings and are hidden. An image the model answers nothing for is counted as failed and left exactly as it was — never emptied, and an image whose caption already carries every sentence the model returned is left byte-identical and counted as unchanged, so a re-run over a described dataset really does nothing. Selecting the wrong kind of model — a tagger under a prose type, or a caption model under a tag type — disables the start button with the same hint as the single-image run. JSON types get no batch run at all: the dialog explains why and points at the assistant's JSON caption tools, because a tag merge would flatten each document into one comma-separated line.
 
+Tag batches can use the full scope or filtered results. Choose append, overwrite, recognize only or character sheet rules. Read about [shared captions, empty predictions and interrupted batches](Data-Safety-EN.md) before writing.
+
+<!-- section: assistant -->
 ## AI Assistant
 
 The ✨ icon in the top bar opens the **AI Assistant** — a chat panel that can operate on your whole dataset for you.
@@ -156,13 +172,13 @@ Use the image-processing button in the AI Assistant panel, or ask the assistant 
 - **Local processing**: resize (fit / crop / pad), crop by coordinates, convert to PNG / JPEG, and add a filename prefix. Same-stem caption files are copied or renamed with the image.
 - **AI processing**: use AiApiServer foreground masks for background removal or foreground-bound cropping. Named-object detection is not supported.
 - **Review before applying**: up to 200 images per plan, with output to a new directory outside the source dataset by default; replacing source files is optional. Review before/after previews and output paths before applying. Caption content is not automatically rewritten to match changed image content.
-- **Recovery and undo**: look up an operation by ID to check its status, recover interrupted work, or undo it. File checks protect later edits; resolve any reported conflicts before continuing.
+- **Recovery and undo** use a separate image operation log. Look up the operation ID to check status, recover interrupted work or undo it. Resolve file conflicts first. Saved IDs remain available after restart. Workbench `Ctrl+Z` handles caption history only.
 
 ### What It Can Do
 
 Read-only/query tools: dataset overview (image counts, caption coverage, tag vocabulary, active subdirectory scope), tag search with paginated image browsing, and reading multiple images' captions.
 
-Write tools (confirmed one at a time by default, or you can allow all writes for the rest of the conversation; everything is undoable):
+By default, the assistant asks before a tool call rewrites captions. One call can affect many images. Review its scope first. Allowing all writes for the session or disabling **Confirm writes** bypasses these prompts. The caption edits below enter workbench history. Undo skips conflicting files and reports the conflict. See [Data safety and recovery](Data-Safety-EN.md).
 - **Edit tags in bulk**: one call carrying the rules — add tags, remove tags, rename tags — rewrites every caption in scope and undoes as one operation. Added tags can go at a position (start, end, a specific index) or beside an anchor tag, and images without a caption file get one created. The sweep narrows with the same filters the image listing takes (must have these tags, must not have those, filename query, untagged only). Matching folds case and underscore/space differences while each file keeps its own spelling, unless a rename changes it. It targets the active caption type by default, or another tag-format type by extension without switching first. The result lists every added, removed and renamed tag with how many captions it came out of.
 - **Re-sort every caption's tag order in one pass** against a priority list — much faster than adjusting images one at a time.
 - Overwrite a single image's caption.
@@ -190,13 +206,13 @@ The groups' own appearance is its business too:
 - **Rename and recolor**: one call changes a group's name, its color, or both. Colors can be named (blue, purple, pink, orange, mint, gold, slate, brown — the same swatches the color dot offers in organize mode) or given as `#RRGGBB`. The assistant sees each group's current color when it reads the library, so "make these groups easier to tell apart" is a request it can actually act on.
 - **Reorder groups**: one call sets the whole top-to-bottom order of the sections (the same order the up/down arrows step through in organize mode). Groups left out of the list keep their relative order behind the ones named, so lifting one group to the top only takes its name.
 
-Removing tags and deleting groups ask for confirmation, because neither is covered by undo. Nothing here touches a caption file: the images keep every tag they have, whatever the library says.
+The assistant can add and group library tags and rename, recolor or reorder groups without individual prompts. **Removing library tags and deleting groups** require confirmation by default. Library actions leave image captions unchanged and have no workbench undo. Deleting a group returns its tags to Ungrouped.
 
 The difference from **AI grouping** on the Ungrouped header: that button is a one-shot pass over ungrouped tags with a row-by-row review. The assistant is the conversational version — you can tell it what the groups should be, have it reorganize existing groups, or fix one thing at a time.
 
 ### Tag Translation Tools
 
-The assistant can bulk-fill translations for the dataset's untranslated tags: it lists them busiest-first, looks characters/copyrights/artists up on danbooru's `other_names` rather than inventing a name, doesn't overwrite existing translations by default, and writes at most 200 entries per call, with a per-conversation cap on how many times it can query danbooru. None of this touches a caption file.
+The assistant can bulk-fill translations for the dataset's untranslated tags: it lists them busiest-first, looks characters/copyrights/artists up on danbooru's `other_names` rather than inventing a name, doesn't overwrite existing translations by default, and writes at most 200 entries per call, with a per-conversation cap on how many times it can query danbooru. None of this touches a caption file. Translation tools are off by default and take effect in a new session. Translation writes require no per-item approval and have no caption undo. Clearing AI-generated entries in the dictionary cannot restore older text that was overwritten.
 
 ### Prompt Presets & Built-in Skills
 
@@ -217,35 +233,39 @@ If no rule sets exist yet, the Batch Tagging dialog will tell you to run this sk
 
 ### Session Token Budget
 
-Settings let you cap how many tokens a single conversation can spend (500K / 1M / 2M / 5M, or 0 for unlimited — default 1M). Since every turn resends the full history, batch work burns through the budget fast; once it's hit, start a new conversation. The input footer shows current usage and turns amber near the limit. Changing this setting only affects the *next* session you start, not one already running.
+- **Cumulative usage** counts the entire conversation. Choose 500K, 1M (default), 2M, 5M or No limit. The app checks usage before each turn, so the last turn may carry the total past the cap. The input area shows usage. A higher cap applies to a new conversation.
+- **Per-request context** reserves room for the reply, tools and protocol overhead. If the input grows too large, the app folds older tool results and conversation text and may remove whole earlier exchanges. History retains at most the four most recent images. Text placeholders replace older images without touching the files. Compaction does not refund tokens already used.
+- **Still over budget**. The assistant stops before sending if the endpoint was found to truncate silently or the history still contains reasoning that must be replayed intact. Other endpoints may receive the request and reject it. Start a new conversation, narrow the task or disable unused tools, then supply the essential details or images again.
 
 ### Long Runs and the Turn Limit
 
-One request runs for at most 24 model turns. Working through a dataset one image at a time costs a turn per image, so long jobs reach that ceiling legitimately — instead of stopping there, the assistant asks whether to keep going. Choose **Continue** for another 24 turns, **Stop here** to end the request, or type a reply to continue with extra instructions (e.g. "skip the ones already done"), which the assistant reads before its next turn. It asks again at every ceiling, so an unattended loop can never run away; the token budget above still applies throughout.
+The assistant pauses after every 24 model turns in a request. Working through a dataset one image at a time costs a turn per image, so long jobs reach that ceiling legitimately — instead of stopping there, the assistant asks whether to keep going. Choose **Continue** for another 24 turns, **Stop here** to end the request, or type a reply to continue with extra instructions (e.g. "skip the ones already done"), which the assistant reads before its next turn. It asks again at every ceiling, so an unattended loop can never run away; the token budget above still applies throughout.
 
 ### When a Request Fails
 
-A timeout, an unreachable host or an error from the API ends the run with a card in the transcript: the title says the request failed, below it is the server's own message (selectable, so you can paste it into a bug report), and — when sending the same thing again could plausibly work — a **Try again** button. Retrying resumes the conversation rather than restarting it: a sweep that timed out on its fortieth image picks up at the fortieth, with every tool result it had already earned. The failed attempt stays in the transcript as a record; only the button goes. Failures that repeating cannot fix (the token budget, three tool errors in a row) get the same card without a button — those need a new instruction, not the same one again.
+A timeout, connection failure or API error produces an error card. Use **Try again** when available to continue the conversation. Earlier results may have been folded. Check completed writes before repeating an operation. If the token cap is reached or three consecutive tool calls fail, start a new conversation or adjust the instructions.
 
 ### Follows the Subdirectory Scope
 
 Switch to a subdirectory on the left and the assistant's visibility and edits narrow to that folder too, so it can't accidentally touch the rest of the dataset — it also reports in its results whether it ran against "the whole dataset" or just a subdirectory.
 
+<!-- section: dataset-tags -->
 ## Right: Dataset Tags Panel
 
 - **Global aggregation**: all tags across the dataset with occurrence counts, with a toggle to sort by count or alphabetically.
 - **Click to filter**: clicking a tag filters the gallery on the left (the same mechanism as the boolean expression filter above).
 - **Add tags globally**: a toolbar button opens a dialog where you type one or more comma-separated tags and choose where to insert them — start, end, or a specific 1-based position — with an option to scope the sweep to just the currently filtered images if the gallery is filtered. Images without a caption file yet get one created.
-- **Global batch edits**: rename or delete a tag across the whole dataset, with **undo** (`Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y`).
+- **Bulk edits** rename or delete a tag in the current scope. Check the operation name and [conflict handling](Data-Safety-EN.md) before undoing.
 
+<!-- section: workflow -->
 ## Recommended Workflow
 
-1. Set up your tag dictionary, theme, and caption extension in Settings, plus the AiApiServer address and/or LLM backends if you want AI features.
+1. Configure the dictionary, theme, caption types and optional LLM in Settings. Set the AiApiServer address in AI tagging parameters.
 2. Use "Import/Replace" to pre-populate your "Common Tags" library with your frequently used tags, organized and colored into groups as needed.
 3. Open an image directory; if images are spread across subfolders, switch to a specific subdirectory if that's what you want to work on.
 4. Single-click an image and observe the colors in the "Common Tags" area:
-    - Quickly **double-click** all orange tags to add the missing ones to the image.
+    - Single-click the missing tags you want to add and verify the result.
 5. Check the "New Tags" area. If you think a new tag is generally useful, **single-click** it to add it to your common library.
 6. In the "Image Tags" area, **drag and drop** tags to adjust their order, or set an **insert anchor** to drop a whole sequence of tags in place.
 7. For overwrite-style tagging or the Character Sheet workflow, use AI-Assisted Tagging's batch features; for dataset-wide renames, tag translation, or anything more involved, just tell the **AI Assistant** what you need.
-8. Click **"Save"** (or `Ctrl+S`), then use `←`/`→` to move to the next image and repeat.
+8. Press `Ctrl+S` to save, check the status, then leave the text field and press `←` or `→` to change images.

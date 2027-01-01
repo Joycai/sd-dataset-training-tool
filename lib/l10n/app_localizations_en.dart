@@ -1596,7 +1596,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get agentTokenCapDesc =>
-      'Stops a conversation once it has spent this many tokens. Every turn re-sends the whole history, so batch work spends it fast — raise it, or start a new conversation when it runs out. Applies to the next conversation.';
+      'Limit total tokens used per conversation, starting with the next one. Each request may compact history and keeps at most the 4 most recent images.';
 
   @override
   String get agentTokenCapUnlimited => 'No limit';
@@ -1643,7 +1643,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get agentConfirmWritesDesc =>
-      'Ask before the assistant modifies caption files; every change stays undoable either way';
+      'Unless you select “Allow all this conversation”, ask before the assistant edits captions, deletes library tags or groups, or applies or undoes image operations. Caption undo excludes tag library and dictionary changes.';
 
   @override
   String get promptPresetsTitle => 'Prompt presets';
@@ -2702,7 +2702,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dataImportDesc =>
-      'Restore from an export file; nothing already here is deleted';
+      'Restore from an export. If the provider origin changes and the file has no matching API key, the old key is cleared. Enter the key for the new address.';
 
   @override
   String get dataImportAction => 'Import…';

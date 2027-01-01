@@ -1547,7 +1547,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get agentTokenCapDesc =>
-      '单个会话累计用掉这么多 token 后停止。每轮都会重发整段历史，批量任务消耗很快——可以调高，或用完后新开会话。对下一个会话生效。';
+      '限制每个会话的累计 token 用量，下次新会话生效。单次请求可能压缩历史，最多保留最近 4 张图片。';
 
   @override
   String get agentTokenCapUnlimited => '不限';
@@ -1591,7 +1591,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get agentConfirmWritesTitle => '写操作需确认';
 
   @override
-  String get agentConfirmWritesDesc => '助手修改 caption 文件前先征求确认；无论开关与否，所有改动都可撤销';
+  String get agentConfirmWritesDesc =>
+      '助手改写标注、删除库内标签或分组、应用或撤销图像操作前先询问，已选「本会话全部允许」时除外。标注撤销历史不包含标签库和词典变更。';
 
   @override
   String get promptPresetsTitle => '预置提示词';
@@ -2609,7 +2610,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dataImportTitle => '导入数据';
 
   @override
-  String get dataImportDesc => '从导出文件恢复；不会删除本机已有的内容';
+  String get dataImportDesc =>
+      '从导出文件恢复。跨来源覆盖服务地址时，若文件没有匹配的密钥，旧密钥会被清除。请重新输入新地址对应的密钥。';
 
   @override
   String get dataImportAction => '导入…';

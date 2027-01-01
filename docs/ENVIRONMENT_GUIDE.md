@@ -4,7 +4,7 @@
 
 1. **Flutter 桌面客户端**（仓库根目录）— 主程序，Windows / macOS / Linux 三平台。
 2. **AiApiServer**（[`AiApiServer/`](../AiApiServer/) 子目录）— 可选的 Python AI 后端，
-   为客户端提供 AI 打标、去背景、翻译能力。手动编辑和本地图像处理无需此服务；AI 助手对话直接连接配置的 LLM 服务商，也不依赖此服务（调用打标或去背景工具时除外）。
+   为客户端提供 AI 打标、自然语言描述、去背景和翻译能力。手动编辑和本地图像处理无需此服务；AI 助手对话直接连接配置的 LLM 服务商，也不依赖此服务（调用打标或去背景工具时除外）。
 
 ---
 
@@ -99,7 +99,7 @@ dart run tool/check_layers.dart
 flutter test
 ```
 
-本地化状态检查应为空；如有预期生成变更，审查并一并提交。目录分层与文件 I/O 边界见[代码架构](ARCHITECTURE.md)。纯文档修改只需校验路径与内容，不必运行应用测试。
+本地化状态检查应为空；如有预期生成变更，审查并一并提交。目录分层与文件 I/O 边界见[代码架构](ARCHITECTURE.md)。文档修改按[测试指南](TESTING.md)检查链接、版本与 HTTP 示例。影响应用行为或构建检查的改动还须运行相应的完整检查。
 
 [Release 工作流](../.github/workflows/release.yml)在手动触发后先复用 CI 检查，再构建 Windows x64 ZIP、macOS universal ZIP、Linux x64 tar.gz 和 AI 服务源码 ZIP。`dry_run` 只上传构建产物，不创建标签或发布；正式发布由工作流读取 `pubspec.yaml` 版本并创建标签。macOS 产物未签名，需自行签名与公证以正式分发。
 
@@ -107,8 +107,9 @@ flutter test
 
 ## 二、AiApiServer Python 环境
 
-AiApiServer 是一个 Flask HTTP 服务，监听 `0.0.0.0:50051`。客户端在
-**设置 → AI 服务器地址** 中填入地址即可连接（默认 `http://127.0.0.1:50051`）。
+AiApiServer 是 Dataset Toolkit 的可选 Flask 后端，默认仅监听本机 `127.0.0.1:50051`。
+桌面端从字幕面板的调节图标进入 **AI 识别参数 → 服务地址**，默认值为
+`http://127.0.0.1:50051`。输入地址后按回车或点击 **刷新模型列表**。
 
 ### 2.1 Python 版本与虚拟环境
 
@@ -138,34 +139,25 @@ python3.12 -m venv .venv
 | Windows / Linux | 无 N 卡（CPU / AMD / 核显） | `onnxruntime` | `whl/cpu` 源 | CPU |
 | macOS（Intel / Apple Silicon） | — | `onnxruntime` | PyPI 默认 | torch 模型走 MPS，ONNX 模型走 CPU |
 
-> 设备选择是自动的：服务端启动时按 **CUDA → MPS → DirectML → CPU** 的顺序
-> 探测（见 [modules/devices.py](../AiApiServer/modules/devices.py)），无 GPU 时自动回退 CPU，无需改代码。
+> PyTorch 的设备选择按 **CUDA → MPS → DirectML → CPU** 的顺序
+> 探测（见 [modules/devices.py](../AiApiServer/modules/devices.py)），WD 使用独立的 ONNX Runtime provider 配置。
 
 ### 2.3 GPU 安装（Windows / Linux + NVIDIA）
 
-前置：安装好 NVIDIA 驱动（`nvidia-smi` 可用即可，CUDA Toolkit 不是必需的，
-torch / onnxruntime 自带运行库）。
+先确认驱动可用，例如用 `nvidia-smi` 检查设备。从仓库根目录运行以下命令。
 
 ```bash
 cd AiApiServer
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-**已知坑：onnxruntime-gpu 与 torch 的 CUDA 大版本必须一致。**
-requirements 中 torch 来自 `cu126`（CUDA 12.6）源；若 pip 解析出的
-`onnxruntime-gpu` 是 CUDA 13 系（如 1.27+），其 CUDA provider 会加载失败
-（控制台报 `Error loading ... cublasLt64_XX.dll which is missing`）并
-**静默回退 CPU**——功能正常但 WD 打标慢数倍。修复：降级到 CUDA 12 系的
-最后一个版本：
-
-```bash
-pip install "onnxruntime-gpu==1.22.0"
-```
+依赖文件提供 cu126 附加源，但没有固定所有包的版本。请核对实际安装的 PyTorch、CUDA、
+cuDNN 与 ONNX Runtime GPU 包是否兼容。WD 使用 ONNX Runtime，CUDA provider 加载失败时
+可能回退到 CPU。遇到缺少 CUDA 动态库的报错，请先检查运行环境和依赖版本。
 
 ### 2.4 CPU 替代方案（无可用 GPU 时）
 
-无 NVIDIA 显卡（纯 CPU、AMD、核显）时，把 GPU 专用包替换为 CPU 版即可，
-其余依赖完全相同：
+在 `AiApiServer/` 中准备单独的 CPU 依赖列表，保留原始依赖文件。
 
 1. 复制一份 `requirements.txt` 为 `requirements-cpu.txt`，做两处修改：
    - `onnxruntime-gpu>=1.18.1` 改为 `onnxruntime>=1.18.1`
@@ -174,77 +166,76 @@ pip install "onnxruntime-gpu==1.22.0"
 2. 先装 CPU 版 torch，再装其余依赖：
 
 ```bash
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements-cpu.txt
+python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements-cpu.txt
 ```
 
-> Windows 下 PyPI 默认的 torch 即 CPU 版，但 Linux 下 PyPI 默认 torch 捆绑
-> CUDA 运行库（体积大数 GB），因此统一显式指定 `whl/cpu` 源最稳妥。
-
-CPU 模式下 WD 系列打标依然完全可用，单张耗时从零点几秒涨到数秒；
-大型多模态模型（Qwen-VL 等描述模型）在 CPU 上会非常慢，建议只用 WD 系 tagger。
+CPU 推理可先尝试 WD 系列打标。大型多模态模型的算力和内存需求较高，
+部分量化或视频依赖可能限制平台选择。
 
 ### 2.5 macOS 安装
 
 macOS 无 CUDA，安装方式与 CPU 方案类似，但 torch 直接用 PyPI 默认版
-（Apple Silicon 上自动支持 MPS 加速）：
+（可用时使用 MPS）。
 
 1. 同 2.4 制作 `requirements-cpu.txt`（`onnxruntime-gpu` → `onnxruntime`，
    删除 cu126 源及 torch 三行）
 2. 安装：
 
 ```bash
-pip install torch torchvision torchaudio
-pip install -r requirements-cpu.txt
+python -m pip install torch torchvision torchaudio
+python -m pip install -r requirements-cpu.txt
 ```
 
-注意事项：
-
-- torch 系模型（描述、去背景）会自动使用 **MPS**；WD 系 ONNX 模型走 CPU。
-- 个别依赖在 macOS（尤其 Apple Silicon）上可能装不上，如 `bitsandbytes`
-  （量化，仅 CUDA 有意义）、`qwen-vl-utils[decord]` 的 `decord`（视频解码）。
-  它们只服务于部分大模型路径，安装失败可从 requirements 中移除，不影响
-  WD 打标 / 去背景 / 翻译等核心功能。
+macOS 下 WD 的 ONNX 推理使用 CPU。检查 `bitsandbytes`、`decord` 等依赖是否提供匹配平台的包。
+部分模块在启动时即导入依赖，调整列表后须重新验证启动和目标模型。
 
 ### 2.6 libvips 原生依赖
 
-服务端用 `pyvips` 做图像加载，需要底层 **libvips** 动态库：
+使用 `pyvips` 时需要底层 **libvips** 动态库。Windows 的 [DLL 加载器](../AiApiServer/modules/pyvips_dll_handler.py) 由 Moondream 初始化流程调用。
 
 | 平台 | 做法 |
 |------|------|
-| Windows | **无需手动安装**。首次启动时自动从 [libvips 官方发行包](https://github.com/libvips/build-win64-mxe/releases/tag/v8.16.0) 下载解压到 `AiApiServer/vips-dev-8.16/`（约 75MB） |
+| Windows | 初始化 Moondream 时，若本地目录不存在或为空，自动从 [libvips 官方发行包](https://github.com/libvips/build-win64-mxe/releases/tag/v8.16.0) 下载并解压到工作目录的 `vips-dev-8.16/` |
 | Linux | `sudo apt install libvips`（部分发行版包名为 `libvips42` 或 `libvips-dev`） |
 | macOS | `brew install vips` |
 
 ### 2.7 启动与验证
 
+在已安装推理依赖的环境中，从仓库根目录进入服务目录。已在该目录时直接运行第二行。
+
 ```bash
 cd AiApiServer
-python main.py                 # 监听 0.0.0.0:50051
-python main.py --device-id 1   # 多卡时指定 CUDA 设备
+python main.py
 ```
 
-- 首次使用某个模型时会从 Hugging Face 自动下载权重；网络受限时可设置镜像：
-  `HF_ENDPOINT=https://hf-mirror.com`（Windows PowerShell:
-  `$env:HF_ENDPOINT="https://hf-mirror.com"`）。
-- 接口冒烟用例见 [AiApiServer/test.http](../AiApiServer/test.http)；
-  或在仓库根目录运行端到端验证：
+默认仅监听 `127.0.0.1:50051`。在另一终端运行 `curl http://127.0.0.1:50051/getconfig`。
+成功时返回三组模型信息，根路径 `/` 没有注册。以下为独立的启动示例。
 
 ```bash
-dart run tool/ai_tagger_smoke.dart
+python main.py --host 192.168.1.20 --port 50051
+python main.py --device-id 1
+python main.py --allow-video-dir /srv/dataset-videos
 ```
 
-- 客户端连接：打开应用 **设置**，确认 AI 服务器地址为
-  `http://127.0.0.1:50051`（或远程机器地址），工作台顶栏即可选择模型并打标。
+- 局域网访问须显式选择服务器实际拥有的 IP。将示例地址替换为该地址，客户端填
+  `http://192.168.1.20:50051` 中对应的 IP 和端口。`--host 0.0.0.0` 会监听所有 IPv4 接口，
+  客户端须使用可达的服务器地址。服务没有内置身份验证或 TLS，只向可信设备开放，用防火墙限制来源。
+- 多卡环境中 `--device-id 1` 选择 CUDA 编号 1，WD 的 ONNX Runtime 设备需单独核实。
+- 视频路径请求默认关闭。`--allow-video-dir` 仅应指向专用目录。服务端校验解析后的文件路径，
+  可访问服务的客户端能请求处理该目录中的视频。
+- 首次推理可能下载权重并执行模型仓库代码，请使用可信来源。参阅 [接口说明](../AiApiServer/API.md)
+  和 [可执行请求](../AiApiServer/test.http) 时，先单独运行前四条元数据请求。
+- 完整仓库的 Dart 冒烟脚本固定使用本机默认端口，从仓库根目录运行
+  `dart run tool/ai_tagger_smoke.dart`，可追加图片路径。默认读取 `assets/icon/icon.png`，
+  查询 `wd-swinv2-tagger-v3` 模型及参数后实际打标。应看到第四步及标签结果。
+  不需要真实推理的验证方式见 [后端测试说明](../AiApiServer/README.md)。
 
 ### 2.8 常见问题
 
-| 现象 | 原因 / 处理 |
-|------|-------------|
-| WD 打标突然变慢数倍 | onnxruntime-gpu 与 torch CUDA 版本不匹配，静默回退 CPU，见 2.3 |
-| 启动报 pyvips / vips 相关错误 | libvips 未装好，见 2.6；Windows 上删掉 `vips-dev-8.16/` 重启可触发重新下载 |
-| 模型下载超时 | 设置 `HF_ENDPOINT` 镜像，见 2.7 |
-| 客户端连不上服务器 | 确认 `python main.py` 正在运行、端口 50051 未被防火墙拦截；远程访问时服务端监听的是 `0.0.0.0`，填服务器局域网 IP 即可 |
-
-更多服务端细节（端点协议、数据结构、模型清单）见
-[AiApiServer/README.md](../AiApiServer/README.md)。
+| 现象 | 检查方法 |
+|------|----------|
+| WD 打标变慢 | 检查 ONNX Runtime 是否使用 CPU，核对 GPU 运行库，见 2.3 |
+| 启动报 pyvips / vips 相关错误 | 检查 libvips 和 Windows 的 `vips-dev-8.16/bin`，见 2.6 |
+| 模型下载失败 | 检查网络、仓库访问权限及缓存目录的写入权限 |
+| 客户端无法连接 | 先在服务端访问 `/getconfig`，再检查客户端服务地址、监听网卡和防火墙。默认回环监听不接受其他机器的请求 |

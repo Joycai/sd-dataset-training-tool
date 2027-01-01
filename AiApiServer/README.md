@@ -1,108 +1,87 @@
-# AiApiServer
+# Dataset Toolkit · AiApiServer
 
-BooruDatasetTagManager 的 Python/Flask AI 后端（vendored 参考副本），为
-DataSetTrainingTool 提供图片打标（WD14 等）、图片编辑（去背景）、翻译能力。
-纯 HTTP + JSON 协议，DataSetTrainingTool 侧的客户端实现见
-`lib/services/ai_tagger_service.dart`。
+可选的 Flask 服务，提供图片打标、自然语言描述、去背景和翻译。
+手工编辑数据集无需启动服务。独立源码包可直接从下方安装，完整仓库另有
+[平台环境指南](https://github.com/Joycai/sd-dataset-training-tool/blob/main/docs/ENVIRONMENT_GUIDE.md) 和 [桌面端 HTTP 客户端](https://github.com/Joycai/sd-dataset-training-tool/blob/main/lib/services/ai_tagger_service.dart)。
 
-## 运行环境
+## 安装与启动
 
-- Python 3.12（建议 conda 独立环境，如 `bdtm`）
-- NVIDIA GPU + CUDA 驱动（可选，无 GPU 时回退 CPU）
+从仓库根目录或解压后的源码包根目录开始。下面以 Windows / Linux 的 NVIDIA 环境为例。
+推理环境推荐 Python 3.12。CPU、macOS 和 libvips 配置见下方。
 
 ```bash
+cd AiApiServer
 conda create -n bdtm python=3.12
 conda activate bdtm
-pip install -r requirements.txt
-```
-
-## 启动
-
-```bash
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-监听 `0.0.0.0:50051`。可用 `--device-id <n>` 指定 CUDA 设备。
-接口冒烟用例见 [test.http](test.http)，或在 DataSetTrainingTool 仓库根目录运行
-`dart run tool/ai_tagger_smoke.dart` 做端到端验证。
+默认仅监听本机 `127.0.0.1:50051`。在桌面端字幕面板点击调节图标，进入 **AI 识别参数 → 服务地址**，
+填入 `http://127.0.0.1:50051`，按回车或点击 **刷新模型列表**。
 
-## 端点一览
-
-| 端点 | 方法 | 用途 |
-|------|------|------|
-| `/getconfig` | GET | 列出全部模型（Interrogators / Editors / Translators 三桶） |
-| `/listmodelsbytype?name=<type>` | GET | 按类型过滤模型（如 `wd`、`dd`） |
-| `/getmodelparams` | POST | 查询模型可调参数（WD 系列只有 `threshold`） |
-| `/interrogateimage` | POST | 识别图片、返回 tag / caption（核心） |
-| `/editimage` | POST | 图片编辑（如 RMBG 去背景） |
-| `/translate` | POST | 文本翻译 |
-
-请求/响应 JSON 结构见 [modules/server_dataclasses.py](modules/server_dataclasses.py)，
-字段一律 PascalCase。
-
-## vips-dev-8.16 目录是什么？
-
-服务端用 `pyvips` 做图像加载/预处理，它需要底层的 **libvips** 原生 DLL。
-Linux 可以直接 `apt install libvips`，Windows 没有系统包管理器，所以要用
-libvips 官方的 Windows 发行包（约 75MB，含 DLL、头文件及 glib/ImageMagick
-等捆绑依赖）。
-
-**不需要手动安装**：首次启动时
-[modules/pyvips_dll_handler.py](modules/pyvips_dll_handler.py) 检测到
-`vips-dev-8.16/` 不存在会自动从
-[libvips/build-win64-mxe](https://github.com/libvips/build-win64-mxe/releases/tag/v8.16.0)
-下载解压到本目录，并把其中 `bin/` 加入 DLL 搜索路径。该目录是二进制依赖，
-不属于源码，已被仓库根 `.gitignore` 排除。
-
-## 已知坑：onnxruntime 与 torch 的 CUDA 版本必须匹配
-
-WD 系列 tagger 走 ONNX 推理。`onnxruntime-gpu` 与 `torch` 各自捆绑/依赖
-特定大版本的 CUDA 运行库，二者不一致时 onnxruntime 的 CUDA provider 会
-加载失败（控制台报 `Error loading ... cublasLt64_XX.dll which is missing`），
-并**静默回退 CPU**——功能正常但 WD 打标变慢数倍。
-
-例：`torch 2.13.0+cu126`（CUDA 12.6）配 `onnxruntime-gpu 1.27.0`（CUDA 13）
-就会触发此问题。修复：降级到 CUDA 12 系的最后一个版本，与 torch 共用运行库：
+另开终端检查服务，成功时应看到 `Interrogators`、`Editors`、`Translators`。
 
 ```bash
-pip install "onnxruntime-gpu==1.22.0"
+curl http://127.0.0.1:50051/getconfig
 ```
 
-装依赖时若 pip 解析出过新的 onnxruntime-gpu，参照 torch 的 `+cuXXX` 后缀
-选择匹配的大版本即可。
+[接口说明](API.md) 和 [可执行请求](test.http) 随源码包提供。前四条只查元数据。
+后续推理可能下载权重并占用显存，末条请求会更改进程共享的提示词，请按需逐条执行。
 
+完整仓库还可在根目录执行 `dart run tool/ai_tagger_smoke.dart`，或追加图片路径。
+脚本固定访问本机默认端口，默认图片是 `assets/icon/icon.png`，会实际调用名称包含
+`wd-swinv2-tagger-v3` 的模型。请检查控制台是否打印第 4 步及标签结果，提前退出不代表推理成功。
 
-### 图像预处理接口 v1
+## 访问范围与设备
 
-保留 `/editimage` 的历史格式行为。新的桌面图像预处理使用：
+以下命令在 `AiApiServer` 目录中按需选用，每次只启动一个服务。
 
-- `GET /v1/imageprocessing/capabilities`：返回 `version: 1`、
-  `foreground_models`、`output_formats: ["png"]` 和
-  `named_object_detection: false`。
-- `POST /v1/imageprocessing/foreground`：JSON 字段为 `version: 1`、
-  `model`（从 capabilities 选择）、`image`（base64 图片字节）。
-  返回 `image`（RGBA PNG base64）、`mime_type: "image/png"`、
-  `width`、`height`、`coordinate_frame: "exif_normalized_pixels"` 和
-  `foreground_bounds`（左、上、右、下；无前景时为 null）。
+```bash
+python main.py --host 192.168.1.20 --port 50051
+python main.py --device-id 1
+python main.py --allow-video-dir /srv/dataset-videos
+```
 
-接口先应用 EXIF 方向，拒绝多帧图像、超过 40 百万像素或 100 MiB 的输入。
-PNG alpha 不受输入文件扩展名影响。当前仅支持前景蒙版；不声称支持任意
-指定物体检测。客户端负责裁剪、调整尺寸、转换格式、预览和可恢复文件事务。
-客户端取消 HTTP 后，已经开始的模型推理可能继续；返回结果不会自动写入数据集。
+- 局域网示例须把 IP 换成本机实际网卡地址，客户端填相同的可达地址和端口。
+  `--host 0.0.0.0` 会监听所有 IPv4 接口，客户端不能用它作为目标地址。
+  服务未内置身份验证或 TLS，日志可能包含文件名和翻译文本。仅向可信设备开放，用防火墙限制来源，避免直接暴露到公网。
+- `--device-id` 用于设备选择代码中的 CUDA 编号。WD 使用独立的 ONNX Runtime provider 配置，
+  请单独检查其实际设备。PyTorch 的设备选择见 [devices.py](modules/devices.py)。
+- 视频路径默认关闭。只为需要的文件授权专用目录。能访问服务的客户端可请求处理该目录内的服务端文件。
+
+## 平台注意事项
+
+- [requirements.txt](requirements.txt) 使用 cu126 附加源和 `onnxruntime-gpu`。检查安装后实际解析的
+  PyTorch、CUDA 和 ONNX Runtime 版本。CUDA provider 加载失败时，WD 可能回退到 CPU。
+- CPU 方案可另存一份依赖文件，将 `onnxruntime-gpu` 换为 `onnxruntime`，移除 cu126 源和
+  `torch`、`torchvision`、`torchaudio` 三行。先安装平台适用的 PyTorch，再安装修改后的依赖。
+  macOS 的部分视频或量化依赖可能缺少对应安装包。请先验证所选模型可用。
+- Windows 下 [Moondream 初始化](modules/interrogators/moondream2_captioning.py) 会调用
+  [DLL 加载器](modules/pyvips_dll_handler.py)，在需要时下载 libvips 到工作目录的 `vips-dev-8.16/`。
+  Linux 和 macOS 按系统安装 libvips。部分模型允许加载远程仓库代码，请使用可信来源。
 
 ## 后端回归测试
 
-在仓库根目录使用独立的 Python 3.11 环境运行。以下依赖与
-[后端 CI](../.github/workflows/server.yml) 一致。
+在完整仓库根目录使用独立的 Python 3.11 环境运行 [后端 CI](https://github.com/Joycai/sd-dataset-training-tool/blob/main/.github/workflows/server.yml)
+的检查。测试依赖统一维护在 [requirements-test.txt](requirements-test.txt)。
 
 ```bash
-python -m pip install Pillow==11.3.0 Flask==3.1.3 Flask-RESTful==0.3.10 dataclasses-json==0.6.7
+python -m pip install -r AiApiServer/requirements-test.txt
+python -m compileall -q AiApiServer
+pipx run ruff check AiApiServer
 python -m unittest discover -s AiApiServer/tests -p 'test_*.py'
 ```
 
-HTTP 集成测试使用真实 Flask 路由和 JSON 序列化，模拟模型推理，无需 GPU
-或下载模型权重。测试不评估模型质量。
+只检查 HTTP 示例和协议时可运行 `python -m unittest discover -s AiApiServer/tests -p test_http_contract.py`。
+测试使用真实 Flask 路由和 JSON 编解码，模拟模型推理，无需 GPU 或下载权重。
+额外的本地模型元数据检查见 [AGENTS.md](AGENTS.md)。
 
-打标模型返回有效分数、但没有标签达到阈值时，`/interrogateimage` 的
-对应结果会带上 `"FilteredByThreshold": true`。旧服务器返回的空标签缺少
-这一标记时，桌面端批量操作会保护已有标签，避免误清空标注。
+## English quick start
+
+Use an isolated Python 3.12 environment for inference. From `AiApiServer/`, install
+`requirements.txt` and run `python main.py`. The default is `127.0.0.1:50051`.
+Open **AI tagging parameters → Server URL** in the caption panel and refresh the models.
+Check `GET /getconfig` first. See [API.md](API.md) and [test.http](test.http) for requests.
+To allow LAN clients, bind a trusted interface with `--host` and `--port` and restrict access.
+The server has no built-in authentication or TLS. Video paths require `--allow-video-dir`.
