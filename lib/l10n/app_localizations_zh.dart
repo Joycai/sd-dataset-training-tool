@@ -2722,6 +2722,34 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get dataExportPartial => '部分导出';
+
+  @override
+  String get dataExportSkippedGlossaries => '已跳过的翻译词库';
+
+  @override
+  String get dataExportBadGlossary => '格式无效或版本不受支持';
+
+  @override
+  String get dataExportUnreadableGlossary => '无法读取文件';
+
+  @override
+  String get dataExportGlossaryScanFailed => '无法列出翻译词库文件';
+
+  @override
+  String get historyOutsideScope => '本次操作涉及当前文件夹之外的文件。请切换到全部文件夹后重试。';
+
+  @override
+  String get imageProcessingHistoryWarning => '替换原文件及撤销替换都会清空字幕撤销和重做历史。';
+
+  @override
+  String get imageProcessingDerivedUndo => '删除独立数据集中的生成文件，保留原文件和字幕历史。';
+
+  @override
+  String get imageProcessingSidecarWarning =>
+      '所有同名非图像文件（包括 CSV 和日志文件）都会随图像处理。匹配文件主名时忽略大小写。';
+
+  @override
   String get imageProcessingTitle => '图像预处理';
 
   @override
@@ -2779,7 +2807,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get imageProcessingPad => '缩放并补白边';
 
   @override
-  String get imageProcessingPrefix => '重命名前缀（可选）';
+  String get imageProcessingPrefix => '按前缀_00001 等编号重命名（可选）';
 
   @override
   String get imageProcessingCrop => '裁剪 x, y, 宽, 高（可选）';

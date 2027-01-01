@@ -347,12 +347,12 @@ class TagTranslationService extends ChangeNotifier {
 
   /// Language codes with a glossary file on disk, sorted. The active language
   /// is included even when nothing has been written for it yet only if its
-  /// file exists — an empty glossary has nothing to back up.
+  /// file exists — an empty glossary has nothing to back up. Let callers
+  /// distinguish a failed scan from a genuinely empty directory.
   Future<List<String>> storedLanguages() async {
+    final dir = await _storageDirectory();
+    final codes = <String>[];
     try {
-      final dir = await _storageDirectory();
-      if (!await dir.exists()) return const [];
-      final codes = <String>[];
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
@@ -360,20 +360,24 @@ class TagTranslationService extends ChangeNotifier {
         final code = name.substring(0, name.length - '.json'.length);
         if (code.isNotEmpty) codes.add(code);
       }
-      return codes..sort();
-    } catch (e) {
-      _lastError = e.toString();
-      return const [];
+    } on PathNotFoundException {
+      // Normal on a fresh install, before the first glossary write.
+      if (codes.isNotEmpty) rethrow;
     }
+    return codes..sort();
   }
 
   /// The glossary stored for [languageCode]. The active language answers from
   /// memory, which is also the only copy that is guaranteed current — unsaved
   /// state does not exist, but a pending write might.
   ///
-  /// Returns empty for a language with no file. Throws [FormatException] on a
-  /// file this build cannot read, so a backup never silently omits it.
-  Future<List<TagTranslation>> entriesFor(String languageCode) async {
+  /// Returns empty for a language with no file, unless [requireStored] is set
+  /// after a directory scan. In that case an inaccessible or vanished file
+  /// must be reported rather than counted as an empty glossary.
+  Future<List<TagTranslation>> entriesFor(
+    String languageCode, {
+    bool requireStored = false,
+  }) async {
     if (!isValidTranslationLanguageCode(languageCode)) {
       throw ArgumentError.value(
         languageCode,
@@ -381,9 +385,13 @@ class TagTranslationService extends ChangeNotifier {
         'Invalid language code',
       );
     }
-    if (languageCode == _languageCode) return entries;
+    // An empty cache can also mean a pending or failed load. During export
+    // read the enumerated file in this case, retaining live nonempty edits.
+    if (languageCode == _languageCode && (!requireStored || !isEmpty)) {
+      return entries;
+    }
     final file = await _file(languageCode);
-    if (!await file.exists()) return const [];
+    if (!requireStored && !await file.exists()) return const [];
     return _parse(await file.readAsString());
   }
 

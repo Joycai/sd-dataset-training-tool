@@ -667,7 +667,7 @@ String buildAgentSystemPrompt({
             'Preserve aspect ratios and avoid upscaling unless requested. '
             'Discover list_image_processing_models before AI operations. '
             'crop_foreground encloses the whole foreground mask, not a named '
-            'object. Captions travel unchanged; flag them for review after visual '
+            'object. All same-stem non-image files follow the image. Captions travel unchanged; flag them for review after visual '
             'changes. Check actual completed counts and status; recover partial '
             'failures via undo_image_operation. Image undo uses its saved operation '
             'ID, not Ctrl+Z. List saved IDs with list_image_operations after restart.'

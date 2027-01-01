@@ -617,13 +617,13 @@ List<AgentTool> _writeTools(DatasetToolsDeps deps, TagOps tagOps) => [
   ),
   AgentTool(
     isWrite: true,
-    writeGuard: const WriteGuard.captions(allTypes: true),
+    writeGuard: const WriteGuard.captionUndo(),
     spec: const AgentToolSpec(
       name: 'undo_last_operation',
       description:
           'Undo the most recent caption operation, but only if it was '
           'performed by the assistant (its label starts with "AI:"). '
-          'User operations are never undone by this tool.',
+          'User operations are never undone by this tool. Every recorded caption must be in the active folder scope.',
       parametersSchema: {'type': 'object', 'properties': {}},
     ),
     handler: (args) async {
@@ -638,6 +638,11 @@ List<AgentTool> _writeTools(DatasetToolsDeps deps, TagOps tagOps) => [
         );
       }
       final result = await tagOps.undo();
+      if (result.outsideScope) {
+        return toolError(
+          'No files restored. The operation no longer matches the active folder. Select all folders and retry.',
+        );
+      }
       if (result.failed > 0) {
         const sample = 5;
         return toolError(

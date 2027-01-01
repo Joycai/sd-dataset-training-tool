@@ -61,9 +61,11 @@ Flask 限制整个请求体为 128 MiB，Base64 编码会增加体积。过大�
 
 ### 旧图片编辑与翻译
 
-- `/editimage` 使用单个 `Model`、`Image` 和 `FileName`，从响应 `Image` 读取 Base64。
+- `/editimage` 使用单个 `Model`、`Image` 和 `FileName`。
+  从响应 `Image` 读取 Base64。
   返回格式可能受文件扩展名影响，JPEG/BMP 会丢失透明通道。需要透明 PNG 时用 v1。
-- `/translate` 使用单个 `Model`、`Text`、`FromLang`、`ToLang`，响应字段为 `TranslatedText`。
+- `/translate` 使用单个 `Model`、`Text`、`FromLang`、`ToLang`。
+  响应字段为 `TranslatedText`。
   使用模型参数中 `languages` 列出的名称，例如 `English` 和 `Chinese`。
 
 ### 前景处理 v1

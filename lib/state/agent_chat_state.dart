@@ -26,6 +26,7 @@ enum AgentEntryKind { user, assistant, tool, notice, rules, reasoning }
 /// What a notice row represents; the panel maps these to localized text.
 enum AgentNoticeType {
   cancelled,
+  historyOutsideScope,
   error,
   reset,
   tokenCap,
@@ -68,7 +69,9 @@ class AgentChatEntry {
   ]) : kind = AgentEntryKind.notice {
     noticeType = type;
     text = message;
-    isError = type == AgentNoticeType.error;
+    isError =
+        type == AgentNoticeType.error ||
+        type == AgentNoticeType.historyOutsideScope;
     retryable = canRetry;
   }
 
@@ -103,7 +106,14 @@ class AgentChatEntry {
 /// A write tool call waiting for the user's go-ahead; the panel renders it
 /// as a confirmation bar and resolves the completer.
 class PendingWriteConfirm {
-  PendingWriteConfirm(this.toolName, this.argsJson, {this.scope = ''});
+  PendingWriteConfirm(
+    this.toolName,
+    this.argsJson, {
+    this.scope = '',
+    this.imageUndo,
+  });
+
+  final ImageUndoReview? imageUndo;
 
   final String scope;
 
@@ -166,6 +176,7 @@ class AgentChatState extends ChangeNotifier {
 
   /// Non-null while a write tool waits for the user's decision.
   PendingWriteConfirm? pendingConfirm;
+  String? _approvedImageUndoDigest;
 
   /// Non-null while the ask_user tool waits for the user's answer.
   PendingUserQuestion? pendingQuestion;
@@ -458,10 +469,68 @@ class AgentChatState extends ChangeNotifier {
     }
   }
 
-  /// Gate for write tools: transparent when confirmation is off or the user
-  /// chose "allow all" for this conversation; otherwise blocks until the
-  /// panel's confirmation bar resolves.
-  Future<String> _writeSnapshot(AgentTool tool, ChatToolCall call) async {
+  List<String> _captionPaths(
+    WriteGuard guard,
+    ChatToolCall call,
+    String? root,
+  ) {
+    Map<String, dynamic>? args;
+    var parsed = true;
+    try {
+      final decoded = call.argumentsJson.trim().isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(call.argumentsJson);
+      if (decoded is Map<String, dynamic>) {
+        args = decoded;
+      } else {
+        parsed = false;
+      }
+    } on FormatException {
+      parsed = false;
+    }
+
+    final types = app.captionTypes;
+    final extensions = <String>{};
+    if (!parsed) {
+      for (final t in types) {
+        extensions.add(t.extension);
+      }
+    } else if (args != null) {
+      for (final key in guard.extensionArgs) {
+        final raw = args[key];
+        if (raw is! String || raw.trim().isEmpty) continue;
+        final matched = findCaptionType(types, raw);
+        if (matched != null) extensions.add(matched.extension);
+      }
+    }
+    if (extensions.isEmpty) {
+      extensions.add(app.captionExtension);
+    }
+
+    List<String> targetImages;
+    if (guard.singleImageArg case final pathKey?
+        when args != null && root != null && args[pathKey] is String) {
+      final resolved = resolveImageKey(
+        dataset,
+        root,
+        (args[pathKey] as String).trim(),
+      );
+      targetImages = resolved != null
+          ? [resolved]
+          : [for (final f in dataset.scopedFiles) f.path];
+    } else {
+      targetImages = [for (final f in dataset.scopedFiles) f.path];
+    }
+
+    final orderedExtensions = extensions.toList()..sort();
+    return <String>[
+      for (final filePath in targetImages)
+        for (final ext in orderedExtensions) captionPathOf(filePath, ext),
+    ];
+  }
+
+  Future<({String digest, TagOperation? entry, ImageUndoReview? image})>
+  _writeSnapshot(AgentTool tool, ChatToolCall call) async {
     final identity = dataset.scopeIdentity;
     final root = app.browsingDirectory;
     final sink = _DigestSink();
@@ -478,60 +547,30 @@ class AgentChatState extends ChangeNotifier {
     feed(app.captionExtension);
 
     final guard = tool.writeGuard;
+    ImageUndoReview? image;
+    TagOperation? entry;
+    if (guard.scope == WriteGuardScope.imageUndo) {
+      final args = jsonDecode(call.argumentsJson) as Map<String, dynamic>;
+      image = await imageOperations!.reviewUndo(requireString(args, 'id'));
+      feed(image.digest);
+    }
     if (guard.checksCaptions) {
-      Map<String, dynamic>? args;
-      var parsed = true;
-      try {
-        final decoded = call.argumentsJson.trim().isEmpty
-            ? <String, dynamic>{}
-            : jsonDecode(call.argumentsJson);
-        if (decoded is Map<String, dynamic>) {
-          args = decoded;
-        } else {
-          parsed = false;
+      if (guard.scope == WriteGuardScope.captionUndo) {
+        entry = tagOps.undoOperation;
+        if (entry == null || !entry.label.startsWith('AI:')) {
+          throw StateError('No assistant operation to undo');
         }
-      } on FormatException {
-        parsed = false;
-      }
-
-      final types = app.captionTypes;
-      final extensions = <String>{};
-      if (!parsed || guard.allTypes) {
-        for (final t in types) {
-          extensions.add(t.extension);
-        }
-      } else if (args != null) {
-        for (final key in guard.extensionArgs) {
-          final raw = args[key];
-          if (raw is! String || raw.trim().isEmpty) continue;
-          final matched = findCaptionType(types, raw);
-          if (matched != null) extensions.add(matched.extension);
+        for (final edit in entry.edits) {
+          if (!dataset.includesHistoryPath(edit.captionPath)) {
+            throw const HistoryOutsideScope();
+          }
+          feed(edit.before);
+          feed(edit.after);
         }
       }
-      if (extensions.isEmpty) {
-        extensions.add(app.captionExtension);
-      }
-
-      List<String> targetImages;
-      if (guard.singleImageArg case final pathKey?
-          when args != null && root != null && args[pathKey] is String) {
-        final resolved = resolveImageKey(
-          dataset,
-          root,
-          (args[pathKey] as String).trim(),
-        );
-        targetImages = resolved != null
-            ? [resolved]
-            : [for (final f in dataset.scopedFiles) f.path];
-      } else {
-        targetImages = [for (final f in dataset.scopedFiles) f.path];
-      }
-
-      final orderedExtensions = extensions.toList()..sort();
-      final captionPaths = <String>[
-        for (final filePath in targetImages)
-          for (final ext in orderedExtensions) captionPathOf(filePath, ext),
-      ];
+      final captionPaths = entry == null
+          ? _captionPaths(guard, call, root)
+          : [for (final edit in entry.edits) edit.captionPath];
       // Read captions with bounded concurrency instead of serial round-trips,
       // then feed the hasher in deterministic path order.
       const maxConcurrentReads = 16;
@@ -566,10 +605,14 @@ class AgentChatState extends ChangeNotifier {
     if (identity != dataset.scopeIdentity) {
       throw StateError('Dataset scope changed');
     }
-    return sink.value.toString();
+    if (entry != null && !identical(entry, tagOps.undoOperation)) {
+      throw StateError('Caption history changed');
+    }
+    return (digest: sink.value.toString(), entry: entry, image: image);
   }
 
   Future<bool> _confirmWrite(AgentTool tool, ChatToolCall call) async {
+    _approvedImageUndoDigest = null;
     if (!app.agentConfirmWrites || _allowAllWrites) return true;
     final session = _session;
     final checkCaptions = tool.writeGuard.checksCaptions;
@@ -582,9 +625,13 @@ class AgentChatState extends ChangeNotifier {
       final pending = PendingWriteConfirm(
         call.name,
         call.argumentsJson,
-        scope:
-            '${dataset.rootPath ?? ''} / ${dataset.activeSubdirectory ?? '*'} '
-            '(${dataset.scopedFiles.length}, ${dataset.captionExtension})',
+        imageUndo: before.image,
+        scope: before.entry != null
+            ? '(${before.entry!.edits.length})\n${before.entry!.edits.map((e) => e.captionPath).join("\n")}'
+            : before.image != null
+            ? before.image!.paths.join('\n')
+            : '${dataset.rootPath ?? ''} / ${dataset.activeSubdirectory ?? '*'} '
+                  '(${dataset.scopedFiles.length}, ${dataset.captionExtension})',
       );
       pendingConfirm = pending;
       _touch();
@@ -598,7 +645,10 @@ class AgentChatState extends ChangeNotifier {
         return false;
       }
       if (checkCaptions) await tagOps.beforeMutate?.call();
-      final unchanged = before == await _writeSnapshot(tool, call);
+      final after = await _writeSnapshot(tool, call);
+      final unchanged =
+          before.digest == after.digest && identical(before.entry, after.entry);
+      if (unchanged) _approvedImageUndoDigest = before.image?.digest;
       if (!unchanged) {
         _allowAllWrites = false;
         entries.add(
@@ -611,9 +661,14 @@ class AgentChatState extends ChangeNotifier {
       }
       return unchanged;
     } catch (e) {
+      _allowAllWrites = false;
       pendingConfirm = null;
       if (!_disposed) {
-        entries.add(AgentChatEntry.notice(AgentNoticeType.error, '$e'));
+        entries.add(
+          e is HistoryOutsideScope
+              ? AgentChatEntry.notice(AgentNoticeType.historyOutsideScope)
+              : AgentChatEntry.notice(AgentNoticeType.error, '$e'),
+        );
         _touch();
       }
       return false;
@@ -730,6 +785,7 @@ class AgentChatState extends ChangeNotifier {
         tagOps: tagOps,
         aiTagger: aiTagger,
         imageOperations: imageOperations,
+        approvedImageUndoDigest: () => _approvedImageUndoDigest,
         profile: profile,
         onSaveMergeRules: _saveMergeRules,
         askUserTool: _buildAskUserTool(),

@@ -37,7 +37,10 @@ void main() {
             source: '/source/a.png',
             target: '/output/a.png',
             fingerprint: 'hash',
-            sidecars: {'/source/a.txt': '/output/a.txt'},
+            sidecars: {
+              '/source/a.txt': '/output/a.txt',
+              '/source/a.csv': '/output/train_00001.csv',
+            },
             sidecarFingerprints: {},
           ),
         ],
@@ -68,6 +71,8 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
       expect(find.text('/output'), findsOneWidget);
+      expect(find.textContaining('CSV'), findsOneWidget);
+      expect(find.textContaining('a.csv → train_00001.csv'), findsOneWidget);
       expect(find.textContaining('a.png → a.png'), findsOneWidget);
       await tester.tap(
         find.text(language == 'en' ? 'Approve this plan' : '批准此方案'),

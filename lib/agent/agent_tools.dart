@@ -57,29 +57,35 @@ enum WriteGuardScope {
 
   /// Guards dataset scope identity plus the affected caption files on disk.
   captions,
+
+  /// Guard the actual history entry, including non-active caption types.
+  captionUndo,
+
+  /// Guard the recorded recovery units and output directory.
+  imageUndo,
 }
 
 /// What state write approval must snapshot before and after the user approves
 /// a write tool call.
 class WriteGuard {
-  const WriteGuard.none()
-    : scope = WriteGuardScope.none,
-      singleImageArg = null,
-      extensionArgs = const [],
-      allTypes = false;
+  const WriteGuard._(this.scope)
+    : singleImageArg = null,
+      extensionArgs = const [];
+  const WriteGuard.none() : this._(WriteGuardScope.none);
+  const WriteGuard.captionUndo() : this._(WriteGuardScope.captionUndo);
+  const WriteGuard.imageUndo() : this._(WriteGuardScope.imageUndo);
 
   const WriteGuard.captions({
     this.singleImageArg,
     this.extensionArgs = const [],
-    this.allTypes = false,
   }) : scope = WriteGuardScope.captions;
 
   final WriteGuardScope scope;
   final String? singleImageArg;
   final List<String> extensionArgs;
-  final bool allTypes;
 
-  bool get checksCaptions => scope == WriteGuardScope.captions;
+  bool get checksCaptions =>
+      scope == WriteGuardScope.captions || scope == WriteGuardScope.captionUndo;
 }
 
 class AgentTool {

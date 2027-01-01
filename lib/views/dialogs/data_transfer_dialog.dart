@@ -26,21 +26,68 @@ Future<void> showDataExportDialog(BuildContext context) async {
   );
   if (choice == null || choice.sections.isEmpty) return;
 
-  final bundle = await DataTransfer(
-    appState,
-  ).collect(sections: choice.sections, includeApiKeys: choice.includeApiKeys);
+  final issues = <GlossaryExportIssue>[];
+  final bundle = await DataTransfer(appState).collect(
+    sections: choice.sections,
+    includeApiKeys: choice.includeApiKeys,
+    onGlossaryIssue: issues.add,
+  );
+  if (!context.mounted) return;
+  if (issues.isNotEmpty && !await _confirmPartialExport(context, issues)) {
+    return;
+  }
   try {
     final path = await saveJson(
       fileName: 'dataset_tool_settings.json',
       contents: bundle.encode(),
     );
-    if (path == null) return;
+    if (path == null || !messenger.mounted) return;
     messenger.showSnackBar(SnackBar(content: Text(l10n.exportedTo(path))));
   } on FileSystemException catch (e) {
+    if (!messenger.mounted) return;
     messenger.showSnackBar(
       SnackBar(content: Text(l10n.exportFailedMsg(e.message))),
     );
   }
+}
+
+/// Confirm before opening the save picker: the selected destination might be
+/// the user's last complete backup.
+Future<bool> _confirmPartialExport(
+  BuildContext context,
+  List<GlossaryExportIssue> issues,
+) async {
+  final l10n = AppLocalizations.of(context)!;
+  final lines = [
+    if (issues.any((issue) => issue.language != null))
+      l10n.dataExportSkippedGlossaries,
+    for (final issue in issues)
+      switch (issue.reason) {
+        GlossaryExportFailure.scan => l10n.dataExportGlossaryScanFailed,
+        GlossaryExportFailure.format =>
+          '${issue.language} — ${l10n.dataExportBadGlossary}',
+        GlossaryExportFailure.read =>
+          '${issue.language} — ${l10n.dataExportUnreadableGlossary}',
+      },
+  ];
+  return await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(l10n.dataExportPartial),
+          content: SingleChildScrollView(child: Text(lines.join('\n'))),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(l10n.dataExportConfirm),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 }
 
 /// Import: pick the file first, because what it holds decides what the dialog
@@ -198,9 +245,16 @@ class _ExportDialogState extends State<_ExportDialog> {
   Future<void> _countTranslations() async {
     final service = widget.appState.tagTranslations;
     var total = 0;
-    for (final code in await service.storedLanguages()) {
+    final List<String> languages;
+    try {
+      languages = await service.storedLanguages();
+    } catch (_) {
+      // This count is only a preview. The actual export reports scan errors.
+      return;
+    }
+    for (final code in languages) {
       try {
-        total += (await service.entriesFor(code)).length;
+        total += (await service.entriesFor(code, requireStored: true)).length;
       } catch (_) {
         // Unreadable glossaries are left out of the export too.
       }

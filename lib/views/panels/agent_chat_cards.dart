@@ -107,6 +107,7 @@ class AgentEntryRow extends StatelessWidget {
         // gets a card of its own rather than a centered line of italics.
         if (entry.isError) return _ErrorCard(entry: entry, onRetry: onRetry);
         final text = switch (entry.noticeType) {
+          AgentNoticeType.historyOutsideScope => l10n.historyOutsideScope,
           AgentNoticeType.cancelled => l10n.agentStoppedNotice,
           AgentNoticeType.reset => l10n.agentSessionResetNotice,
           AgentNoticeType.retrySettingsChanged =>
@@ -665,7 +666,20 @@ class AgentConfirmBar extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(pending.toolName, style: monoStyle(context, size: 11.5)),
-          if (pending.scope.isNotEmpty) Text(pending.scope),
+          if (pending.imageUndo case final review?) ...[
+            Text('${review.count} ${l10n.imageProcessingImages}'),
+            if (review.count > 0)
+              Text(
+                review.replace
+                    ? l10n.imageProcessingHistoryWarning
+                    : l10n.imageProcessingDerivedUndo,
+              ),
+          ],
+          if (pending.scope.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 100),
+              child: SingleChildScrollView(child: Text(pending.scope)),
+            ),
           if (pending.argsJson.isNotEmpty && pending.argsJson != '{}')
             Padding(
               padding: const EdgeInsets.only(top: 2),

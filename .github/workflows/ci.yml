@@ -6,23 +6,29 @@ name: CI
 on:
   push:
     branches: [ "main" ]
-    paths-ignore:
-      - 'docs/**'
-      - 'wiki/**'
-      - '**.md'
-      - 'AiApiServer/**'
-      - '.agents/**'
-      - '.codex/**'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!wiki/**'
+      - '!**.md'
+      - '!AiApiServer/**'
+      - '!.agents/**'
+      - '!.codex/**'
+      # check_layers_test.dart compares this table with the Dart rules.
+      - 'docs/ARCHITECTURE.md'
   pull_request:
     branches: [ "main" ]
-    paths-ignore:
-      - 'docs/**'
-      - 'wiki/**'
-      - '**.md'
-      - 'AiApiServer/**'
-      - '.agents/**'
-      - '.codex/**'
-  # Reused by release.yml as its pre-build gate. paths-ignore does not apply
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!wiki/**'
+      - '!**.md'
+      - '!AiApiServer/**'
+      - '!.agents/**'
+      - '!.codex/**'
+      # check_layers_test.dart compares this table with the Dart rules.
+      - 'docs/ARCHITECTURE.md'
+  # Reused by release.yml as its pre-build gate. path filtering does not apply
   # to calls, so a release always runs the full set.
   workflow_call:
 

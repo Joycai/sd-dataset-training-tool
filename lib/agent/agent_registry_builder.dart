@@ -33,6 +33,7 @@ ToolRegistry buildAgentToolRegistry({
   required TagOps tagOps,
   required AiTaggerState aiTagger,
   ImageOperationState? imageOperations,
+  String? Function()? approvedImageUndoDigest,
   required LlmProviderProfile profile,
   required Future<CharacterMergeRules> Function(CharacterMergeRules)
   onSaveMergeRules,
@@ -62,6 +63,7 @@ ToolRegistry buildAgentToolRegistry({
     if (imageOperations case final operations?)
       ...buildImagePreprocessTools(
         operations,
+        approvedUndoDigest: approvedImageUndoDigest,
         supportsVision: profile.supportsVision,
       ),
     ...buildWriteTools(deps, tagOps),

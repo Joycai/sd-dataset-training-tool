@@ -121,7 +121,6 @@ void main() {
         expect(writeTools[name]!.checksCaptions, isFalse, reason: name);
         expect(writeTools[name]!.singleImageArg, isNull, reason: name);
         expect(writeTools[name]!.extensionArgs, isEmpty, reason: name);
-        expect(writeTools[name]!.allTypes, isFalse, reason: name);
       }
 
       // Single-image caption write tools declare their path arg.
@@ -129,7 +128,6 @@ void main() {
         expect(writeTools[name]!.checksCaptions, isTrue, reason: name);
         expect(writeTools[name]!.singleImageArg, 'path', reason: name);
         expect(writeTools[name]!.extensionArgs, isEmpty, reason: name);
-        expect(writeTools[name]!.allTypes, isFalse, reason: name);
       }
 
       expect(writeTools['write_caption_file']!.checksCaptions, isTrue);
@@ -138,11 +136,17 @@ void main() {
         'extension',
         'expect_tags_from',
       ]);
-      expect(writeTools['write_caption_file']!.allTypes, isFalse);
 
-      // Undo spans all configured caption types.
+      // History uses the actual caption entry or image journal.
+      expect(
+        writeTools['undo_last_operation']!.scope,
+        WriteGuardScope.captionUndo,
+      );
+      expect(
+        writeTools['undo_image_operation']!.scope,
+        WriteGuardScope.imageUndo,
+      );
       expect(writeTools['undo_last_operation']!.checksCaptions, isTrue);
-      expect(writeTools['undo_last_operation']!.allTypes, isTrue);
       expect(writeTools['undo_last_operation']!.singleImageArg, isNull);
       expect(writeTools['undo_last_operation']!.extensionArgs, isEmpty);
 
@@ -155,7 +159,6 @@ void main() {
         expect(writeTools[name]!.checksCaptions, isTrue, reason: name);
         expect(writeTools[name]!.singleImageArg, isNull, reason: name);
         expect(writeTools[name]!.extensionArgs, ['extension'], reason: name);
-        expect(writeTools[name]!.allTypes, isFalse, reason: name);
       }
 
       for (final name in [
@@ -168,14 +171,12 @@ void main() {
           'source_extension',
           'target_extension',
         ], reason: name);
-        expect(writeTools[name]!.allTypes, isFalse, reason: name);
       }
 
       // sort_captions_everywhere operates on the active caption type.
       expect(writeTools['sort_captions_everywhere']!.checksCaptions, isTrue);
       expect(writeTools['sort_captions_everywhere']!.singleImageArg, isNull);
       expect(writeTools['sort_captions_everywhere']!.extensionArgs, isEmpty);
-      expect(writeTools['sort_captions_everywhere']!.allTypes, isFalse);
     },
   );
 

@@ -28,7 +28,7 @@ enum DataSection {
   llm('llm'),
 
   /// The tag library: groups, their tags, hand-added dictionary entries and
-  /// every translation glossary on disk.
+  /// every readable translation glossary on disk.
   tagLibrary('tagLibrary'),
 
   /// The assistant's saved prompts.

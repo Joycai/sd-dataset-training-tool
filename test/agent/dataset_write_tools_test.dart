@@ -615,6 +615,66 @@ void main() {
       expect(await readCap('001'), 'trigger, 1girl, smile, watermark');
     });
 
+    test(
+      'undo rejects the whole entry outside scope and stays retryable',
+      () async {
+        await Directory(p.join(tempDir.path, 'only')).create();
+        await File(img('only/a')).writeAsBytes(_pngBytes);
+        await dataset.scan(
+          directoryPath: tempDir.path,
+          recursive: true,
+          captionExtension: '.txt',
+        );
+        await call('edit_captions', {
+          'remove': ['watermark'],
+        });
+        expect(await readCap('001'), 'trigger, 1girl, smile');
+        final operation = tagOps.undoOperation;
+        dataset.setSubdirectory('only');
+        expect(dataset.scopedFiles.single.path, img('only/a'));
+        final refused = await registry.dispatch('undo_last_operation', '{}');
+        expect(refused.isError, isTrue);
+        expect(refused.text, contains('Select all folders'));
+        expect(dataset.activeSubdirectory, 'only');
+        expect(await readCap('001'), 'trigger, 1girl, smile');
+        expect(await readCap('002'), 'trigger, 1girl');
+        expect(tagOps.undoOperation, same(operation));
+        expect(tagOps.canRedo, isFalse);
+        dataset.setSubdirectory(null);
+        expect((await call('undo_last_operation'))['restored_files'], 2);
+        expect(await readCap('001'), 'trigger, 1girl, smile, watermark');
+        expect(await readCap('002'), 'trigger, 1girl, watermark');
+        dataset.setSubdirectory('only');
+        expect((await tagOps.redo()).outsideScope, isTrue);
+        expect(tagOps.canRedo, isTrue);
+        expect(await readCap('001'), 'trigger, 1girl, smile, watermark');
+        dataset.setSubdirectory('');
+        expect((await tagOps.redo()).restored, 2);
+      },
+    );
+
+    test('undo rechecks the complete entry after flushing a draft', () async {
+      await Directory(p.join(tempDir.path, 'only')).create();
+      await File(img('only/a')).writeAsBytes(_pngBytes);
+      await File(cap('only/a')).writeAsString('watermark, tag');
+      await dataset.scan(
+        directoryPath: tempDir.path,
+        recursive: true,
+        captionExtension: '.txt',
+      );
+      await call('edit_captions', {
+        'remove': ['watermark'],
+      });
+      tagOps.beforeMutate = () async => dataset.setSubdirectory('');
+      expect((await tagOps.undo()).outsideScope, isTrue);
+      expect(await readCap('001'), 'trigger, 1girl, smile');
+      expect(await readCap('only/a'), 'tag');
+      tagOps.beforeMutate = null;
+      expect((await tagOps.undo()).outsideScope, isTrue);
+      dataset.setSubdirectory(null);
+      expect((await tagOps.undo()).restored, 3);
+    });
+
     test('undo_last_operation only reverts AI operations', () async {
       // A user operation on top of the stack must be protected.
       await tagOps.deleteEverywhere('smile', label: 'delete "smile"');

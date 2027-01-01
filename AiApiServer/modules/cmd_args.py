@@ -1,7 +1,9 @@
 import argparse
 
-def get_args():
-    parser = argparse.ArgumentParser()
+
+def build_parser(**kwargs):
+    """Share the server's option definitions with offline documentation checks."""
+    parser = argparse.ArgumentParser(**kwargs)
 
     parser.add_argument(
         "--device-id", type=int, help="CUDA Device ID to use interrogators", default=None
@@ -31,9 +33,10 @@ def get_args():
         default=None,
     )
 
-    opts, _ = parser.parse_known_args()
+    return parser
 
+
+def get_args():
+    opts, _ = build_parser().parse_known_args()
     return opts
-
-
 

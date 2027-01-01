@@ -2817,6 +2817,37 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get dataExportPartial => 'Partial export';
+
+  @override
+  String get dataExportSkippedGlossaries => 'Skipped glossaries';
+
+  @override
+  String get dataExportBadGlossary => 'Invalid or unsupported format';
+
+  @override
+  String get dataExportUnreadableGlossary => 'Cannot read file';
+
+  @override
+  String get dataExportGlossaryScanFailed => 'Cannot list glossary files';
+
+  @override
+  String get historyOutsideScope =>
+      'This operation includes files outside the selected folder. Switch to all folders to retry.';
+
+  @override
+  String get imageProcessingHistoryWarning =>
+      'Replacing originals and undoing a replacement clear caption undo and redo history.';
+
+  @override
+  String get imageProcessingDerivedUndo =>
+      'Remove generated files from the separate dataset. Originals and caption history are preserved.';
+
+  @override
+  String get imageProcessingSidecarWarning =>
+      'All same-stem non-image files, including CSV and log files, follow the image. Matching ignores case.';
+
+  @override
   String get imageProcessingTitle => 'Image preprocessing';
 
   @override
@@ -2876,7 +2907,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageProcessingPad => 'Fit and pad with white';
 
   @override
-  String get imageProcessingPrefix => 'Rename prefix (optional)';
+  String get imageProcessingPrefix => 'Rename as prefix_00001, … (optional)';
 
   @override
   String get imageProcessingCrop => 'Crop x, y, width, height (optional)';

@@ -10,12 +10,13 @@ Dates refer to the plan or first commit. Status describes the recorded work. His
 
 | 日期 / Date | 记录 / Record | 状态 / Status | 基线 / Base | 现行资料 / Current |
 | --- | --- | --- | --- | --- |
-| 2027-01-02 | [文档审计与设置提示 / Documentation and settings text](2027-01-02-documentation-audit.md) | 文档与界面已通过本地验证 / Docs and UI verified locally | `09dda92` | [文档 / Docs](../README.md) |
+| 2027-01-02 | [文档复核与数据保护 / Documentation follow-up](2027-01-02-documentation-followup.md) | 已实现并通过针对性验证 / Focused checks passed | `bf01cb6` | [测试 / Testing](../TESTING.md) |
 
 ## 历史 / History
 
 | 日期 / Date | 记录 / Record | 状态 / Status | 证据 / Evidence | 现行资料 / Current |
 | --- | --- | --- | --- | --- |
+| 2027-01-02 | [文档审计与设置提示 / Documentation and settings text](2027-01-02-documentation-audit.md) | 已合入 / Merged | [#143](https://github.com/Joycai/sd-dataset-training-tool/pull/143) | [文档 / Docs](../README.md) |
 | 2027-01-01 | [异步测试 / Async tests](2027-01-01-async-test-stability.md) | 已合入 / Merged | [#142](https://github.com/Joycai/sd-dataset-training-tool/pull/142) | [测试 / Testing](../TESTING.md) |
 | 2027-01-01 | [合并前修复 / Pre-merge fixes](2027-01-01-premerge-fixes.md) | 已合入 / Merged | [#141][pr141] | [数据安全 / Safety](../../wiki/Data-Safety-EN.md) |
 | 2027-01-01 | [最终复核 / Final review](2027-01-01-final-review-fixes.md) | 已合入 / Merged | [#141][pr141] | [接口 / API](../../AiApiServer/API.md) |

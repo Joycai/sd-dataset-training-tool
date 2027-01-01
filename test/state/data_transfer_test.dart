@@ -109,6 +109,94 @@ void main() {
   }
 
   group('DataBundle file format', () {
+    test(
+      'partial export preserves readable glossaries and reports skipped languages',
+      () async {
+        final service = TagTranslationService(
+          storageDirectory: () async => temp,
+        );
+        final state = AppState(SettingsService(), tagTranslations: service);
+        addTearDown(state.dispose);
+        await state.loadSettings();
+        await File('${temp.path}/en.json').writeAsString('{"schema":999}');
+        await File('${temp.path}/ja.json').writeAsString('{');
+        await File('${temp.path}/zh.json').writeAsString('{"cat":"猫"}');
+        await service.load('en');
+        final issues = <GlossaryExportIssue>[];
+        final transfer = DataTransfer(state);
+        final bundle = await transfer.collect(
+          sections: {DataSection.tagLibrary},
+          onGlossaryIssue: issues.add,
+        );
+        final translations = DataBundle.decode(
+          bundle.encode(),
+        ).tagLibrary!.translations;
+        expect(translations.keys, ['zh']);
+        expect(translations['zh']!.single.text, '猫');
+        expect(issues, [
+          (language: 'en', reason: GlossaryExportFailure.format),
+          (language: 'ja', reason: GlossaryExportFailure.format),
+        ]);
+        expect(
+          await File('${temp.path}/en.json').readAsString(),
+          '{"schema":999}',
+        );
+        await expectLater(
+          transfer.collect(sections: {DataSection.tagLibrary}),
+          throwsFormatException,
+        );
+        issues.clear();
+        await transfer.collect(
+          sections: {DataSection.llm},
+          onGlossaryIssue: issues.add,
+        );
+        expect(issues, isEmpty);
+      },
+    );
+
+    test(
+      'export checks files added after an empty active glossary loaded',
+      () async {
+        final service = TagTranslationService(
+          storageDirectory: () async => temp,
+        );
+        final state = AppState(SettingsService(), tagTranslations: service);
+        addTearDown(state.dispose);
+        await state.loadSettings();
+        await service.load('en');
+        await File('${temp.path}/en.json').writeAsString('{"cat":"kitten"}');
+        await File('${temp.path}/fr.json').writeAsBytes([0xff]);
+        final issues = <GlossaryExportIssue>[];
+        final bundle = await DataTransfer(state).collect(
+          sections: {DataSection.tagLibrary},
+          onGlossaryIssue: issues.add,
+        );
+        expect(bundle.tagLibrary!.translations['en']!.single.text, 'kitten');
+        expect(issues, [(language: 'fr', reason: GlossaryExportFailure.read)]);
+      },
+    );
+
+    test(
+      'failed glossary scan is reported separately from an empty library',
+      () async {
+        final service = TagTranslationService(
+          storageDirectory: () async =>
+              throw const FileSystemException('unavailable'),
+        );
+        final state = AppState(SettingsService(), tagTranslations: service);
+        addTearDown(state.dispose);
+        await state.loadSettings();
+        await state.addCommonTags(['cat']);
+        final issues = <GlossaryExportIssue>[];
+        final bundle = await DataTransfer(state).collect(
+          sections: {DataSection.tagLibrary},
+          onGlossaryIssue: issues.add,
+        );
+        expect(issues, [(language: null, reason: GlossaryExportFailure.scan)]);
+        expect(bundle.tagLibrary!.ungrouped, ['cat']);
+      },
+    );
+
     test('round trips every section', () async {
       final state = await freshState();
       await seed(state);
