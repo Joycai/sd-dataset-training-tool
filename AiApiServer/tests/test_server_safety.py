@@ -130,18 +130,32 @@ class ServerSafetyTest(unittest.TestCase):
             calls.append("prediction finished")
             raise RuntimeError("prediction failed")
 
-        def translate():
-            waiting.set()
-            return self.main.translate_text("tr", "hello", "en", "zh", {}, False, True)
+        # Synchronize on the actual lock attempt. A signal before calling
+        # translate_text could let prediction end before the second worker
+        # even entered the runtime, leaving the exclusion check untested.
+        lock = self.main._runtime._lock
+
+        class ObservedLock:
+            def __enter__(self):
+                if not lock.acquire(blocking=False):
+                    waiting.set()
+                    if not lock.acquire(timeout=10):
+                        raise TimeoutError("device lock was not released")
+
+            def __exit__(self, *_):
+                lock.release()
 
         tagger.predict.side_effect = predict
         tagger.stop.side_effect = lambda: calls.append("evicted")
         translator.translate.return_value = "你好"
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with (
+            mock.patch.object(self.main._runtime, "_lock", ObservedLock()),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
             first = pool.submit(self.main.interrogate_image, "tag", b"x", None, {}, False)
             try:
                 self.assertTrue(entered.wait(5))
-                second = pool.submit(translate)
+                second = pool.submit(self.main.translate_text, "tr", "hello", "en", "zh", {}, False, True)
                 self.assertTrue(waiting.wait(5))
                 tagger.stop.assert_not_called()
             finally:

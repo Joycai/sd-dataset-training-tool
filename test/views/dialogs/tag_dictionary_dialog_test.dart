@@ -14,6 +14,7 @@ import 'package:dataset_training_tool/services/tag_dictionary_service.dart';
 import 'package:dataset_training_tool/services/tag_translation_service.dart';
 import 'package:dataset_training_tool/state/app_state.dart';
 import 'package:dataset_training_tool/theme/app_theme.dart';
+import 'package:dataset_training_tool/views/dialogs/tag_dictionary/dictionary_batch_form.dart';
 import 'package:dataset_training_tool/views/dialogs/tag_dictionary/dictionary_controls.dart';
 import 'package:dataset_training_tool/views/dialogs/tag_dictionary_dialog.dart';
 import 'package:dataset_training_tool/widgets/panel_widgets.dart';
@@ -25,6 +26,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/pump_until.dart';
 
 const _csv = '''
 1girl,0,5113288,"1girls,sole_female"
@@ -81,6 +84,7 @@ void main() {
   DanbooruApi? api;
   late Directory temp;
   late AppState appState;
+  Future<Directory> Function()? metadataDirectory;
 
   /// Which tag the dialog is opened onto; set by [open] before pumping.
   String? openWith;
@@ -97,13 +101,16 @@ void main() {
     openWith = null;
     api = null;
     unknownTags = const {};
+    metadataDirectory = null;
     appState = AppState(
       SettingsService(),
       tagDictionary: TagDictionaryService(storageDirectory: () async => temp),
       tagTranslations: TagTranslationService(
         storageDirectory: () async => temp,
       ),
-      danbooruMeta: DanbooruMetaService(storageDirectory: () async => temp),
+      danbooruMeta: DanbooruMetaService(
+        storageDirectory: () => metadataDirectory?.call() ?? Future.value(temp),
+      ),
     );
     await appState.loadSettings();
   });
@@ -189,21 +196,20 @@ void main() {
   Future<void> fetch(WidgetTester tester) async {
     final snack = find.byType(SnackBar);
     expect(snack, findsNothing, reason: 'a stale snack bar would end the wait');
-    await tester.runAsync(() async {
+    final completed = await tester.runAsync(() async {
       // The header actions are bare tap targets, not buttons: they sit beside
       // the tag name, where a Material button's padding would dominate.
       await tester.tap(find.text('Update from danbooru'));
-      final clock = Stopwatch()..start();
-      await tester.pump();
-      while (snack.evaluate().isEmpty) {
-        if (clock.elapsed > const Duration(seconds: 10)) {
-          fail('the danbooru update never finished');
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
+      await pumpUntilReal(
+        tester,
+        () => snack.evaluate().isNotEmpty,
+        reason: 'the Danbooru update notification',
+      );
+      return true;
     });
-    await tester.pumpAndSettle();
+    // runAsync records failures and returns null. Never wait for a spinner
+    // to settle after the bounded wait has already reported a timeout.
+    if (completed == true) await tester.pumpAndSettle();
   }
 
   /// Taps a toolbar control by label, reaching into the overflow menu when the
@@ -286,14 +292,12 @@ void main() {
           headers: {'content-type': 'text/event-stream'},
         ),
       );
-      final clock = Stopwatch()..start();
-      while (find.text('Translate with AI').evaluate().isEmpty) {
-        if (clock.elapsed > const Duration(seconds: 5)) {
-          fail('AI response timed out');
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
+      await pumpUntilReal(
+        tester,
+        () => find.text('Translate with AI').evaluate().isNotEmpty,
+        reason: 'the AI translation action to become available again',
+        timeout: const Duration(seconds: 5),
+      );
     });
     await tester.pump();
     expect(
@@ -861,9 +865,10 @@ void main() {
   });
 
   group('batch update', () {
-    testWidgets('fetches only unrecorded tags and marks the unknown ones', (
-      tester,
-    ) async {
+    Future<void> checkBatch(
+      WidgetTester tester, {
+      required bool slowWrite,
+    }) async {
       unknownTags = {'prettysammy'};
       await tester.runAsync(() async {
         await prepare(
@@ -892,21 +897,43 @@ void main() {
       await tester.ensureVisible(find.widgetWithText(FilledButton, 'Start'));
       await tester.pumpAndSettle();
 
-      // The whole run has to finish inside runAsync — its progress bar, like
-      // the single lookup's spinner, never lets pumpAndSettle settle.
+      final form = find.byType(DictionaryBatchForm);
+      DictionaryBatchForm batch() => tester.widget<DictionaryBatchForm>(form);
+      // record() exposes the in-memory mark before its file write returns.
+      // Hold that write open to exercise this gap without timing the disk.
       await tester.runAsync(() async {
-        await tester.tap(find.widgetWithText(FilledButton, 'Start'));
-        for (
-          var i = 0;
-          i < 200 && !appState.danbooruMeta.has('prettysammy');
-          i++
-        ) {
-          await tester.pump();
-          await Future<void>.delayed(const Duration(milliseconds: 20));
+        final gate = Completer<Directory>();
+        var blocked = false;
+        if (slowWrite) {
+          metadataDirectory = () {
+            if (!appState.danbooruMeta.has('prettysammy')) {
+              return Future.value(temp);
+            }
+            blocked = true;
+            return gate.future;
+          };
         }
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+        try {
+          await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+          if (slowWrite) {
+            await pumpUntilReal(
+              tester,
+              () => blocked,
+              reason: 'the final metadata write to start',
+            );
+            expect(batch().running, isTrue);
+            expect(batch().finished, isFalse);
+          }
+        } finally {
+          gate.complete(temp);
+        }
+
+        await pumpUntilReal(
+          tester,
+          () => batch().finished,
+          reason: 'the Danbooru batch summary after metadata persistence',
+        );
       });
-      await tester.pumpAndSettle();
 
       expect(
         find.text('Done: 1 updated, 1 not on danbooru, 0 failed'),
@@ -920,7 +947,22 @@ void main() {
       );
       expect(appState.danbooruMeta.isMissing('prettysammy'), isTrue);
       expect(appState.danbooruMeta.lookup('1girl')?.otherNames, isEmpty);
-    });
+      if (slowWrite) {
+        final saved = DanbooruMetaService(storageDirectory: () async => temp);
+        addTearDown(saved.dispose);
+        await tester.runAsync(saved.init);
+        expect(saved.isMissing('prettysammy'), isTrue);
+      }
+    }
+
+    testWidgets(
+      'fetches only unrecorded tags and marks the unknown ones',
+      (tester) => checkBatch(tester, slowWrite: false),
+    );
+    testWidgets(
+      'waits for the last metadata write before reporting completion',
+      (tester) => checkBatch(tester, slowWrite: true),
+    );
   });
 
   group('the open dataset', () {

@@ -265,32 +265,33 @@ void main() {
     },
   );
 
-  test(
+  testWidgets(
     'unreadable captions block manual and automatic writes until reloaded',
-    () async {
+    (tester) async {
       final session = EditorSession();
       addTearDown(session.dispose);
       final image = File(p.join(tempDir.path, '001.png'));
-      final caption = await File(
-        p.join(tempDir.path, '001.txt'),
-      ).writeAsBytes([0xff]);
-      await session.load(image, '.txt');
-      await session.save();
-      expect(await caption.readAsBytes(), [0xff]);
+      final caption = File(p.join(tempDir.path, '001.txt'));
+      await tester.runAsync(() async {
+        await caption.writeAsBytes([0xff]);
+        await session.load(image, '.txt');
+        await session.save();
+        expect(await caption.readAsBytes(), [0xff]);
+      });
       session.applyTag('unsafe');
       session.captionController.text = 'replacement';
-      await Future<void>.delayed(
-        EditorSession.autoSaveDelay + const Duration(milliseconds: 50),
-      );
-      expect(await session.flush(), isTrue);
+      await tester.pump(EditorSession.autoSaveDelay);
       expect(session.saveState, SaveState.error);
       expect(session.captionController.text, isEmpty);
-      expect(await caption.readAsBytes(), [0xff]);
-      await caption.writeAsString('');
-      await session.load(image, '.txt');
-      session.applyTag('safe');
-      await session.save();
-      expect(await caption.readAsString(), 'safe');
+      await tester.runAsync(() async {
+        expect(await session.flush(), isTrue);
+        expect(await caption.readAsBytes(), [0xff]);
+        await caption.writeAsString('');
+        await session.load(image, '.txt');
+        session.applyTag('safe');
+        await session.save();
+        expect(await caption.readAsString(), 'safe');
+      });
     },
   );
 
