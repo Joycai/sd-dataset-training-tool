@@ -11,6 +11,7 @@ import 'agent_tools.dart';
 List<AgentTool> buildImagePreprocessTools(
   ImageOperationState state, {
   bool supportsVision = true,
+  String? Function()? approvedUndoDigest,
 }) {
   AgentTool tool(
     String name,
@@ -19,9 +20,10 @@ List<AgentTool> buildImagePreprocessTools(
     List<String> required,
     AgentToolHandler handler, {
     bool write = false,
+    WriteGuard guard = const WriteGuard.none(),
   }) => AgentTool(
     isWrite: write,
-    writeGuard: const WriteGuard.none(),
+    writeGuard: guard,
     spec: AgentToolSpec(
       name: name,
       description: description,
@@ -90,7 +92,7 @@ List<AgentTool> buildImagePreprocessTools(
     ),
     tool(
       'plan_image_operations',
-      'Prepare and render an immutable image operation plan (max 200 images). No dataset images/captions change. Creates recoverable staging artifacts. Review previews before applying. Default is a separate derived dataset. Prefix renames image AND same-stem captions. Foreground crop uses a segmentation mask, not named-object detection.',
+      'Prepare and render an immutable image operation plan (max 200 images). No dataset images/captions change. Creates recoverable staging artifacts. Review previews before applying. Default is a separate derived dataset. Prefix generates prefix_00001 etc. All same-stem non-image files follow the image, including CSV and logs. Replacement clears caption history. Foreground crop uses a segmentation mask, not named-object detection.',
       {
         'paths': paths,
         'replace': {'type': 'boolean'},
@@ -235,16 +237,18 @@ List<AgentTool> buildImagePreprocessTools(
     ),
     tool(
       'undo_image_operation',
-      'Undo or recover an image operation by ID. Restores originals and removes generated outputs only if fingerprints still match; newer edits are protected.',
+      'Undo or recover an image operation by ID within the active folder scope. Undoing a replacement clears caption history. Restores originals and removes generated outputs only if fingerprints still match; newer edits are protected.',
       {'id': id},
       ['id'],
       (args) async => toolOk(
         (await state.undo(
           requireString(args, 'id'),
+          approvedDigest: approvedUndoDigest?.call(),
           approved: OperationContext.current?.writeAuthorized ?? false,
         )).toJson(),
       ),
       write: true,
+      guard: const WriteGuard.imageUndo(),
     ),
   ];
 }

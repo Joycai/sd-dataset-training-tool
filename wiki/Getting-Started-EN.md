@@ -19,7 +19,7 @@ When you first open the application, you'll see a three-column workbench: an Ass
 - Click **Open Folder** in the middle of the top bar.
 - In the system dialog that appears, select a folder containing the images you want to edit.
 - The **Assets panel** on the left will scan and display thumbnails of all images in that folder (and its subfolders, if "include subdirectories" is checked).
-- If the scanned images are spread across more than one subfolder, a **Subdirectory** dropdown appears at the top of the panel. Switching to a subfolder narrows tag stats, global batch edits, and the AI assistant to that folder alone.
+- If images span several folders, use the **Subdirectory** dropdown to limit tag statistics, batch edits and ordinary assistant image queries and edits. Undo requires all files pending recovery to be in scope. See [Recovery](Data-Safety-EN.md).
 
 <!-- section: select-image -->
 ## 3. Select an Image
@@ -47,7 +47,7 @@ When you first open the application, you'll see a three-column workbench: an Ass
 <!-- section: save -->
 ## 6. Save Your Work
 
-- When you're happy with the caption, press `Ctrl+S` or click **Save** to write the content to the caption file.
+- Press `Ctrl+S` (`⌘+S` on macOS) to save manually. The editor toolbar shows unsaved changes, saving progress, the last save time or a read or write error.
 - Auto-save runs 0.8 seconds after the last edit by default. Saving creates a missing caption. Even with auto-save off, switching images or caption types can save pending changes. Keep a copy of your draft if saving fails and see [Recovery](Data-Safety-EN.md).
 
 <!-- section: optional-ai -->
@@ -55,7 +55,7 @@ When you first open the application, you'll see a three-column workbench: an Ass
 
 Configure AiApiServer for tagging, or an LLM provider for assistant chat; these are separate connections. Tag translation and character-sheet rule tools must be enabled in Settings before starting a new session. The assistant panel also has an image-processing entry for resize/crop/conversion plans with preview and recovery.
 
-- Open **AI tagging parameters → Server URL** in the caption panel. Use `http://127.0.0.1:50051` for [AiApiServer](../AiApiServer/README.md) on this computer. For tags, select a tagger and press `Ctrl+E` to compare and accept predictions. For prose, a caption model appends a description. JSON has no such action.
+- Open **AI tagging parameters → Server URL** in the caption panel. Use `http://127.0.0.1:50051` for [AiApiServer](../AiApiServer/README.md) on this computer. For tags, select a tagger and press `Ctrl+E` to compare and accept predictions. For prose, a caption model inserts new sentences and skips existing ones. JSON has no such action.
 - The ✨ icon in the top bar opens the **AI Assistant** — a floating chat panel that can operate on your whole dataset for you (retagging, bulk re-sorting, translating tags, and more). See the **[Usage Guide](Usage-Guide-EN.md)** for details.
 
 <!-- section: settings -->

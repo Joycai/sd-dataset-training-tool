@@ -8,6 +8,13 @@ import '../models/tag_filter.dart';
 import '../services/dataset_store.dart';
 import '../utils/tag_text.dart';
 
+class HistoryOutsideScope implements Exception {
+  const HistoryOutsideScope();
+  @override
+  String toString() =>
+      'Operation outside the selected folder. Select all folders and retry.';
+}
+
 enum CaptionFilter { all, untagged, tagged }
 
 /// A tag that appears somewhere in the dataset and how many images carry it.
@@ -126,6 +133,15 @@ class DatasetState extends ChangeNotifier {
     final scope = _activeSubdirectory;
     if (scope == null) return _files;
     return _files.where((f) => _dirByPath[f.path] == scope).toList();
+  }
+
+  /// A history entry can reference captions or images renamed since a scan.
+  /// Compare directories directly instead of looking up the current images.
+  bool includesHistoryPath(String path, {String? relativeTo}) {
+    final root = relativeTo ?? _rootPath;
+    if (root == null || !p.isWithin(root, path)) return false;
+    return _activeSubdirectory == null ||
+        _relativeDirOf(root, path) == _activeSubdirectory;
   }
 
   bool _inScope(String imagePath) =>

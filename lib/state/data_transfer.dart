@@ -18,6 +18,13 @@ import '../models/tag_translation.dart';
 import '../utils/tag_text.dart';
 import 'app_state.dart';
 
+enum GlossaryExportFailure { scan, format, read }
+
+typedef GlossaryExportIssue = ({
+  String? language,
+  GlossaryExportFailure reason,
+});
+
 class DataTransfer {
   DataTransfer(this.state);
 
@@ -38,10 +45,13 @@ class DataTransfer {
   /// — endpoint, model list, context window, pricing — is the tedious part to
   /// re-enter and is kept either way, so a stripped export is still worth
   /// carrying to another machine.
+  ///
+  /// A caller accepting partial exports must handle [onGlossaryIssue].
   Future<DataBundle> collect({
     required Set<DataSection> sections,
     bool includeApiKeys = true,
     DateTime? exportedAt,
+    void Function(GlossaryExportIssue)? onGlossaryIssue,
   }) async {
     return DataBundle(
       appVersion: AppInfo.version,
@@ -53,7 +63,7 @@ class DataTransfer {
             ]
           : null,
       tagLibrary: sections.contains(DataSection.tagLibrary)
-          ? await _collectLibrary()
+          ? await _collectLibrary(onGlossaryIssue)
           : null,
       presets: sections.contains(DataSection.promptPresets)
           ? state.promptPresets
@@ -61,17 +71,33 @@ class DataTransfer {
     );
   }
 
-  Future<TagLibraryBundle> _collectLibrary() async {
+  Future<TagLibraryBundle> _collectLibrary(
+    void Function(GlossaryExportIssue)? onIssue,
+  ) async {
     final translations = <String, List<TagTranslation>>{};
-    for (final code in await state.tagTranslations.storedLanguages()) {
+    List<String> languages;
+    try {
+      languages = await state.tagTranslations.storedLanguages();
+    } catch (_) {
+      if (onIssue == null) rethrow;
+      onIssue((language: null, reason: GlossaryExportFailure.scan));
+      languages = const [];
+    }
+    for (final code in languages) {
       try {
-        final entries = await state.tagTranslations.entriesFor(code);
+        final entries = await state.tagTranslations.entriesFor(
+          code,
+          requireStored: true,
+        );
         if (entries.isNotEmpty) translations[code] = entries;
-      } catch (_) {
-        // A glossary this build cannot read (a newer schema, a corrupt file)
-        // is left out rather than aborting the whole export. The dialog shows
-        // the translation count it actually collected, so a missing language
-        // shows up as a smaller number instead of a silent success.
+      } catch (error) {
+        if (onIssue == null) rethrow;
+        onIssue((
+          language: code,
+          reason: error is FormatException || error is TypeError
+              ? GlossaryExportFailure.format
+              : GlossaryExportFailure.read,
+        ));
       }
     }
     return TagLibraryBundle(

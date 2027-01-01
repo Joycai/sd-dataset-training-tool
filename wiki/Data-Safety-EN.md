@@ -5,7 +5,7 @@
 <!-- section: backup -->
 ## Before a bulk write
 
-1. Copy **images and all matching captions** outside the dataset. For example, `a.png` might have `a.txt`, `a.ntxt` and `a.json` alongside it. **Export data** in Settings excludes these files.
+1. Copy **images and all companion files** outside the dataset. Image processing copies or renames every regular non-image file in the same directory with a matching stem, ignoring case. For example, `a.png` might bring along `a.txt`, `a.ntxt`, `a.json`, `A.csv` and `a.log`. **Export data** in Settings excludes these files.
 2. Check the current subdirectory, caption type and batch targets. Gallery filters only limit operations that explicitly use the filtered list. Try a few copies first and inspect both the report and the saved files.
 3. Export the tag library and prompt presets separately. When sharing a backup with AI backends, clear **Include API keys**, which is checked by default. See [Settings](Settings-EN.md).
 
@@ -15,7 +15,7 @@
 - Auto-save runs 0.8 seconds after the last edit by default. Disabling it stops the timer. Switching images, folders or caption types and starting bulk edits can still save pending changes. The latest caption type selection takes precedence.
 - **Read failed**. An empty editor can stand in for an unreadable file. Copy the original, check UTF-8 encoding and read permissions, then reload. The editor blocks manual and automatic saves until it can read the file.
 - **Write failed**. Copy your unsaved text first. Check folder permissions, free space and whether a directory occupies the caption path. Fix the problem and retry the save or switch. A failed switch keeps the original target and draft.
-- A single-image AI description is appended only to the editor session that requested it. If you switch images or types or reload, request it again, even if you return to the same image.
+- Single-image AI descriptions insert new sentences only in the editor session that requested them. If you switch images or types or reload, request it again, even if you return to the same image.
 
 <!-- section: batches -->
 ## Batches and empty results
@@ -35,9 +35,13 @@
 | Assistant library management | Adding, filing and organizing groups require no individual prompts. Removing tags or deleting groups asks by default. Library edits have no workbench undo. Keep an export. |
 | Manual tag merge with caption rewriting | The library merges first. Only successful caption rewrites can be undone. The library remains merged after a failed write or undo. |
 | Translations and notes | These have no caption history. Clearing AI translations cannot recover previously overwritten text. |
-| Image processing | Preview before applying. Use the separate operation ID to inspect, recover or undo the operation. Resolve conflicts if a source or output changed. |
+| Image processing | Preview the destination paths for images and companions. Use the separate operation ID to inspect, recover or undo the operation. Resolve conflicts if a source or output changed. |
+
+Replacing originals clears caption undo and redo history once changes are logged, even if the batch stops early. Successfully undoing the replacement clears that history again. Writing to a new directory and undoing that output preserve caption history.
 
 Use the top bar for undo and redo. Outside text fields, use `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` (`⌘` on macOS). Text fields have their own edit history. The assistant’s undo tool only handles the most recent caption operation and only if the assistant made it. Workbench history holds up to 50 operations by default. Opening another dataset, resetting or restarting clears that history.
+
+**Switching folders does not narrow history entries.** Caption undo and redo check the entire history entry. Image undo by ID checks only the journal entries still awaiting recovery. Replay is blocked in full if any file being checked falls outside the selected folder. Switch back to all directories and verify the affected files before retrying.
 
 An AI write batch blocks manual bulk edits and history replay while it runs. Undo and redo compare each file with the recorded text. A conflicting file is skipped, but others may already be restored. Back up and compare the conflicting versions first. To continue, resolve conflicts or fix write errors and **retry the same operation before starting another bulk edit**. A partial failure leaves the operation on its original history stack. Undo or redo may recreate a missing caption file. Undoing a bulk addition can leave a newly created caption file empty.
 

@@ -232,10 +232,21 @@ class ImageOperationStore {
         error: journal['error'] as String?,
       );
 
+  String journalDigest(Map<String, dynamic> journal) =>
+      sha256.convert(utf8.encode(jsonEncode(journal))).toString();
+
   /// Undo also recovers an interrupted commit. Check every affected file before
   /// changing any, then persist per-unit progress so recovery is retryable.
-  Future<ImageOperationResult> undo(String root, String id) async {
+  Future<ImageOperationResult> undo(
+    String root,
+    String id, {
+    required String expectedDigest,
+    required void Function() beforeRestore,
+  }) async {
     final journal = await load(root, id);
+    if (journalDigest(journal) != expectedDigest) {
+      throw StateError('Image operation changed since review');
+    }
     final plan = journal['plan'] as Map;
     final output = plan['output'] as String;
     final replace = plan['replace'] as bool;
@@ -274,6 +285,7 @@ class ImageOperationStore {
         }
       }
     }
+    beforeRestore();
     journal['status'] = 'undoing';
     await _save(root, id, journal);
     for (final unit in units) {

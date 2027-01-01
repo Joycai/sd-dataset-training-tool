@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../l10n/app_localizations.dart';
 import '../../models/image_operation.dart';
 import '../../models/image_operation_plan.dart';
+import '../../state/dataset_state.dart';
 import '../../state/image_operation_state.dart';
 
 Future<bool> showImageOperationReview(
@@ -32,6 +33,8 @@ Future<bool> showImageOperationReview(
                         : l10n.imageProcessingCopyWarning,
                   ),
                   const SizedBox(height: 8),
+                  Text(l10n.imageProcessingSidecarWarning),
+                  if (plan.replace) Text(l10n.imageProcessingHistoryWarning),
                   Text(l10n.imageProcessingCaptionWarning),
                   if (plan.recipe.cropForeground)
                     Text(l10n.imageProcessingForegroundWarning),
@@ -65,10 +68,15 @@ Future<bool> showImageOperationReview(
                     ),
                   ],
                   const SizedBox(height: 12),
-                  for (final item in plan.items)
+                  for (final item in plan.items) ...[
                     Text(
                       '${p.relative(item.source, from: plan.root)} → ${p.relative(item.target, from: plan.output)} (${item.sidecars.length} ${l10n.imageProcessingCaptions})',
                     ),
+                    for (final entry in item.sidecars.entries)
+                      SelectableText(
+                        '${p.relative(entry.key, from: plan.root)} → ${p.relative(entry.value, from: plan.output)}',
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -179,12 +187,51 @@ class _ImageProcessingDialogState extends State<_ImageProcessingDialog> {
 
   Future<void> _undo() async {
     setState(() => _working = true);
+    final l10n = AppLocalizations.of(context)!;
     try {
+      final id = _operationId.text.trim();
+      final review = await widget.state.reviewUndo(id);
+      if (!mounted) return;
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.imageProcessingUndo),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$id · ${review.count} ${l10n.imageProcessingImages}'),
+                if (review.count > 0)
+                  Text(
+                    review.replace
+                        ? l10n.imageProcessingHistoryWarning
+                        : l10n.imageProcessingDerivedUndo,
+                  ),
+                for (final path in review.paths) SelectableText(path),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.imageProcessingUndo),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || approved != true) return;
       final result = await widget.state.undo(
-        _operationId.text.trim(),
+        id,
         approved: true,
+        approvedDigest: review.digest,
       );
       _message = result.status;
+    } on HistoryOutsideScope {
+      _message = l10n.historyOutsideScope;
     } catch (e) {
       _message = '$e';
     } finally {

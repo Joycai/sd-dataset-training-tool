@@ -84,6 +84,111 @@ void main() {
       expect(await File(p.join(root, 'a.txt')).readAsString(), 'subject, blue');
     },
   );
+  test(
+    'same-stem CSV and log follow numbered images and history follows replacement',
+    () async {
+      await File(p.join(root, 'a.csv')).writeAsString('private');
+      await File(p.join(root, 'A.log')).writeAsString('log');
+      await tags.deleteEverywhere('blue', label: 'remove blue');
+      expect(tags.canUndo, isTrue);
+      for (final replace in [false, true]) {
+        final plan = await state.prepare(
+          paths: ['a.png'],
+          recipe: ImageRecipe.fromJson({'prefix': 'train', 'format': 'keep'}),
+          replace: replace,
+        );
+        expect(plan.warnings.join(), contains('CSV'));
+        expect(plan.warnings.join().contains('clear caption history'), replace);
+        await state.apply(plan.id, plan.digest, approved: true);
+        expect(
+          await File(p.join(plan.output, 'train_00001.csv')).readAsString(),
+          'private',
+        );
+        expect(
+          await File(p.join(plan.output, 'train_00001.log')).readAsString(),
+          'log',
+        );
+        expect(tags.canUndo, !replace);
+        if (replace) {
+          await tags.rewriteOne(p.join(root, 'b.png'), 'later', label: 'later');
+          expect(tags.canUndo, isTrue);
+        }
+        await state.undo(plan.id, approved: true);
+        expect(tags.canUndo, !replace);
+        expect(await File(p.join(root, 'a.csv')).readAsString(), 'private');
+        expect(await File(p.join(root, 'A.log')).readAsString(), 'log');
+      }
+    },
+  );
+
+  for (final replace in [false, true]) {
+    test(
+      'journal undo checks recorded folders and review digest (replace=$replace)',
+      () async {
+        await Directory(p.join(root, 'other')).create();
+        await File(p.join(root, 'b.png')).copy(p.join(root, 'other', 'b.png'));
+        await dataset.scan(
+          directoryPath: root,
+          recursive: true,
+          captionExtension: '.txt',
+        );
+        final plan = await state.prepare(
+          paths: ['a.png'],
+          recipe: ImageRecipe.fromJson({'prefix': 'train', 'format': 'keep'}),
+          replace: replace,
+        );
+        await state.apply(plan.id, plan.digest, approved: true);
+        final target = File(plan.items.single.target);
+        final review = await state.reviewUndo(plan.id);
+        expect(review.count, 1);
+        expect(review.paths.length, 3);
+        expect(review.paths.join(), contains('train_00001.txt'));
+        expect(review.replace, replace);
+        dataset.setSubdirectory('other');
+        await expectLater(
+          state.undo(plan.id, approved: true),
+          throwsA(isA<HistoryOutsideScope>()),
+        );
+        expect(await target.exists(), isTrue);
+        expect((await state.status(plan.id)).status, 'completed');
+        dataset.setSubdirectory('');
+        await expectLater(
+          state.undo(plan.id, approved: true, approvedDigest: 'stale'),
+          throwsStateError,
+        );
+        expect(await target.exists(), isTrue);
+        expect(
+          (await state.undo(
+            plan.id,
+            approved: true,
+            approvedDigest: review.digest,
+          )).status,
+          'undone',
+        );
+        expect(await target.exists(), isFalse);
+        expect(
+          await File(p.join(root, 'a.txt')).readAsString(),
+          'subject, blue',
+        );
+      },
+    );
+  }
+
+  test(
+    'an already undone replacement cannot clear later caption history',
+    () async {
+      final plan = await state.prepare(
+        paths: ['a.png'],
+        recipe: ImageRecipe.fromJson({'format': 'keep', 'prefix': 'train'}),
+        replace: true,
+      );
+      await state.apply(plan.id, plan.digest, approved: true);
+      await state.undo(plan.id, approved: true);
+      await tags.deleteEverywhere('blue', label: 'later edit');
+      await state.undo(plan.id, approved: true);
+      expect(tags.undoLabel, 'later edit');
+    },
+  );
   test('failed editor flush prevents staging and dataset changes', () async {
     state.dispose();
     state = ImageOperationState(

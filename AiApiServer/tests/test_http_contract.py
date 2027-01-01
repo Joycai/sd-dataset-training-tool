@@ -139,6 +139,8 @@ class HttpContractTest(unittest.TestCase):
             defaults = cmd_args.get_args()
 
         seen = set()
+        guide = (SERVER_DIR / "API.md").read_text(encoding="utf-8")
+        documented = set(re.findall(r"`([A-Za-z_]+)`", guide))
         source = (SERVER_DIR / "test.http").read_text(encoding="utf-8")
         for section in re.split(r"^###.*$", source, flags=re.MULTILINE):
             request = "\n".join(line for line in section.splitlines() if not line.startswith("#")).strip()
@@ -167,6 +169,8 @@ class HttpContractTest(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 200, response.data)
                 result = response.get_json()
+                self.assertFalse(result.keys() - documented, f"API.md missing response fields for {path}: "
+                                 f"{result.keys() - documented}")
                 if path in ("/getconfig", "/listmodelsbytype"):
                     self.assertTrue(result["Interrogators"])
                     if path == "/listmodelsbytype":
@@ -194,10 +198,12 @@ class HttpContractTest(unittest.TestCase):
                             self.assertEqual(image.mode, "RGBA")
 
         expected = {(method, rule.rule) for rule in self.server.app.url_map.iter_rules()
-                    if rule.endpoint != "static" and rule.rule != "/setcustomsustemprompt"
-                    for method in rule.methods & {"GET", "POST"}}
-        self.assertEqual(seen, expected)
-        alias = self.client.post("/setcustomsustemprompt", json={"Prompt": "legacy"})
+                    if rule.endpoint != "static"
+                    for method in rule.methods - {"OPTIONS", "HEAD"}}
+        legacy = "/setcustomsustemprompt"
+        self.assertEqual(seen | {("POST", legacy)}, expected)
+        self.assertIn(f"`POST {legacy}`", guide)
+        alias = self.client.post(legacy, json={"Prompt": "legacy"})
         self.assertEqual(alias.status_code, 200)
         self.assertEqual(settings.current.custom_system_prompt, "legacy")
 

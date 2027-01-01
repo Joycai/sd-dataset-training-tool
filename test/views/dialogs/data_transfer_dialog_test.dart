@@ -17,6 +17,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/pump_until.dart';
+
 void main() {
   late Directory temp;
   late AppState appState;
@@ -166,6 +168,60 @@ void main() {
   });
 
   for (final language in ['en', 'zh']) {
+    testWidgets(
+      'a partial export can be cancelled before saving in $language',
+      (tester) async {
+        await tester.pumpWidget(
+          harness(
+            (context) => TextButton(
+              onPressed: () => showDataExportDialog(context),
+              child: const Text('open'),
+            ),
+            locale: Locale(language),
+          ),
+        );
+        final l10n = AppLocalizations.of(tester.element(find.text('open')))!;
+        final ready = await tester.runAsync(() async {
+          await File('${temp.path}/fr.json').writeAsString('{');
+          await File('${temp.path}/zh.json').writeAsString('{"cat":"猫"}');
+          await tester.tap(find.text('open'));
+          await pumpUntilReal(
+            tester,
+            () => find
+                .text(l10n.dataSectionTagLibrarySummary(0, 0, 0, 1, 0))
+                .evaluate()
+                .isNotEmpty,
+            reason: 'readable glossary preview',
+          );
+          return true;
+        });
+        if (ready != true) return;
+        await tester.pumpAndSettle();
+        final warned = await tester.runAsync(() async {
+          await tester.tap(
+            find.widgetWithText(FilledButton, l10n.dataExportConfirm),
+          );
+          await pumpUntilReal(
+            tester,
+            () => find.text(l10n.dataExportPartial).evaluate().isNotEmpty,
+            reason: 'partial export confirmation',
+          );
+          return true;
+        });
+        if (warned != true) return;
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('fr — ${l10n.dataExportBadGlossary}'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('zh — '), findsNothing);
+        await tester.tap(find.text(l10n.cancel));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets(
       'cross-origin overwrite warns about removed keys in $language',
       (tester) async {

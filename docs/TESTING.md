@@ -79,3 +79,16 @@ python -m unittest discover -s AiApiServer/tests -p 'test_http_contract.py'
 [检查器](../tool/check_docs.py) 包含未被 Git 忽略的新增文档。使用带扩展名的相对链接。双语首页与 Wiki 每个二级标题前单独写一行相同的 `<!-- section: stable-id -->`，保留标题层级及顺序。新增页面对在检查器中登记，新增计划列入[索引](plans/README.md)。历史计划保留原版工具链记录。外部网址、翻译语义与实际 GPU 推理需要另行验证。
 
 The checker includes untracked documents unless Git ignores them. Use relative links with file extensions. Give matching README and wiki sections the same stable comment on the line before each level-two heading. Keep heading order and depth aligned. Register new page pairs in the checker and index new plans. Historical plans retain their original toolchain references. Review external URLs, translation accuracy and real GPU inference separately.
+
+### 文档校验范围 / Documentation checks
+
+- 同仓库 `blob/main`、`tree/main` 和相对链接按当前检出内容验证。代码围栏中的示例标题和 HTML 锚点不算链接目标。
+  The checker resolves same-repository `blob/main`, `tree/main` and relative links against the checkout. Headings and HTML anchors inside fenced examples do not count.
+- 双语章节校验快捷键、本机地址、关键参数和选定的风险提示。自动保存时间和历史容量读取 Dart 常量。修改被校验的安全提示或章节 ID 时，同步审阅两种语言及 `guide_facts` 中的匹配规则。
+  Matching sections check shortcuts, loopback URLs, key parameters and selected safety warnings. Autosave timing and history capacity come from Dart constants. When revising protected wording or section IDs, review both languages and the patterns in `guide_facts`.
+- 服务启动示例用实际命令行解析器验证选项名、值类型与选项范围。请把每条命令写在一行，并用反引号或代码块包裹。
+  The server parser checks option names, value types and choices. Keep each launch command on one line in inline code or a fenced example.
+- [API 索引](../AiApiServer/API.md)的请求方法、路径、查询串和顺序必须与示例一致。用行内代码标明请求字段、响应顶层字段和兼容别名。在对应路径所在行列出专用请求字段，共用参数可以集中说明。HTTP 用例通过实际 Flask 路由执行示例，并核对响应字段。
+  Keep the API index in the same order as the examples, including methods, paths and query strings. Use inline code for request fields, top-level response keys and the legacy alias. Put endpoint-specific request fields on the same line as their path. Document shared parameters together. HTTP tests replay the examples through Flask and check the response keys.
+- 仅修改[架构表](ARCHITECTURE.md)也会触发桌面 CI。本地使用上述 Flutter 环境运行 `flutter test test/tool/check_layers_test.dart`，核对表格和依赖规则。
+  An architecture-only change also triggers desktop CI. With the Flutter setup above, run `flutter test test/tool/check_layers_test.dart` locally to compare the table with the dependency rules.

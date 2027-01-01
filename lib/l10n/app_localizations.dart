@@ -4880,6 +4880,60 @@ abstract class AppLocalizations {
   /// **'Prompt presets: {added} added, {updated} updated'**
   String dataImportReportPresets(int added, int updated);
 
+  /// No description provided for @dataExportPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Partial export'**
+  String get dataExportPartial;
+
+  /// No description provided for @dataExportSkippedGlossaries.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped glossaries'**
+  String get dataExportSkippedGlossaries;
+
+  /// No description provided for @dataExportBadGlossary.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid or unsupported format'**
+  String get dataExportBadGlossary;
+
+  /// No description provided for @dataExportUnreadableGlossary.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot read file'**
+  String get dataExportUnreadableGlossary;
+
+  /// No description provided for @dataExportGlossaryScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot list glossary files'**
+  String get dataExportGlossaryScanFailed;
+
+  /// No description provided for @historyOutsideScope.
+  ///
+  /// In en, this message translates to:
+  /// **'This operation includes files outside the selected folder. Switch to all folders to retry.'**
+  String get historyOutsideScope;
+
+  /// No description provided for @imageProcessingHistoryWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Replacing originals and undoing a replacement clear caption undo and redo history.'**
+  String get imageProcessingHistoryWarning;
+
+  /// No description provided for @imageProcessingDerivedUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove generated files from the separate dataset. Originals and caption history are preserved.'**
+  String get imageProcessingDerivedUndo;
+
+  /// No description provided for @imageProcessingSidecarWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'All same-stem non-image files, including CSV and log files, follow the image. Matching ignores case.'**
+  String get imageProcessingSidecarWarning;
+
   /// No description provided for @imageProcessingTitle.
   ///
   /// In en, this message translates to:
@@ -4991,7 +5045,7 @@ abstract class AppLocalizations {
   /// No description provided for @imageProcessingPrefix.
   ///
   /// In en, this message translates to:
-  /// **'Rename prefix (optional)'**
+  /// **'Rename as prefix_00001, … (optional)'**
   String get imageProcessingPrefix;
 
   /// No description provided for @imageProcessingCrop.

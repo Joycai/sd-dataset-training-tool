@@ -66,7 +66,8 @@ Set the tagger address in **AI tagging parameters → Server URL** on the workbe
 ## Export, import and credentials
 In Settings, choose **Data → Export data**, select the sections you need and save the JSON file.
 
-- Select **AI backends**, the **tag library** (groups, colors, grouped and ungrouped tags, custom entries, glossaries for each language and Danbooru records) and **prompt presets** independently.
+- Select **AI backends**, the **tag library** (groups, colors, grouped and ungrouped tags, custom entries, readable language glossaries and Danbooru records) and **prompt presets** independently.
+- If the app cannot list glossary files or encounters unreadable, malformed or newer-format glossaries, the **Partial export** dialog reports a failed scan or lists skipped languages and reasons before saving. Cancel or continue with the available data. Keep your original backup, check permissions and format versions, then export again.
 - **Include API keys is checked by default**. Keys are written in plain text. Clear the checkbox and inspect the file before sharing or transferring it.
 - Back up dataset files separately. Images, captions, bundled and downloaded dictionaries and the full set of app preferences are outside this export.
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dataset_training_tool/models/caption_type.dart';
+import 'package:dataset_training_tool/models/image_operation.dart';
 import 'package:dataset_training_tool/models/llm_models.dart';
 import 'package:dataset_training_tool/services/dataset_store.dart';
 import 'package:dataset_training_tool/services/settings_service.dart';
@@ -9,8 +10,10 @@ import 'package:dataset_training_tool/state/agent_chat_state.dart';
 import 'package:dataset_training_tool/state/ai_tagger_state.dart';
 import 'package:dataset_training_tool/state/app_state.dart';
 import 'package:dataset_training_tool/state/dataset_state.dart';
+import 'package:dataset_training_tool/state/image_operation_state.dart';
 import 'package:dataset_training_tool/state/tag_ops.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -69,7 +72,14 @@ _setupHarness(FakeLlmClient client, {List<CaptionType>? types}) async {
   );
   final ai = AiTaggerState(settings);
   final tags = TagOps(dataset: dataset);
+  final operations = ImageOperationState(
+    dataset: dataset,
+    tagOps: tags,
+    serverUrl: () => '',
+  );
+  addTearDown(operations.dispose);
   final chat = AgentChatState(
+    imageOperations: operations,
     app: app,
     dataset: dataset,
     tagOps: tags,
@@ -93,6 +103,154 @@ _setupHarness(FakeLlmClient client, {List<CaptionType>? types}) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final changed in [false, true]) {
+    test(
+      'image approval shows journal paths and guards drift (changed=$changed)',
+      () async {
+        final client = FakeLlmClient([]);
+        final h = await _setupHarness(client);
+        final state = h.chat.imageOperations!;
+        await File(
+          p.join(h.temp.path, 'a', '1.png'),
+        ).writeAsBytes(img.encodePng(img.Image(width: 4, height: 4)));
+        final plan = await state.prepare(
+          paths: ['a/1.png'],
+          recipe: ImageRecipe.fromJson({'format': 'keep', 'prefix': 'train'}),
+          replace: true,
+        );
+        await state.apply(plan.id, plan.digest, approved: true);
+        client.turns.addAll([
+          [
+            ToolCallsReady([
+              ChatToolCall(
+                id: 'undo',
+                name: 'undo_image_operation',
+                argumentsJson: '{"id":"${plan.id}"}',
+              ),
+            ]),
+            StreamDone(),
+          ],
+          [TextDelta('done'), StreamDone()],
+        ]);
+        final pending = Completer<void>();
+        h.chat.addListener(() {
+          if (h.chat.pendingConfirm != null && !pending.isCompleted) {
+            pending.complete();
+          }
+        });
+        final run = h.chat.send('undo');
+        await pending.future.timeout(const Duration(seconds: 5));
+        expect(h.chat.pendingConfirm!.imageUndo!.count, 1);
+        expect(h.chat.pendingConfirm!.imageUndo!.replace, isTrue);
+        expect(h.chat.pendingConfirm!.scope, contains('train_00001.txt'));
+        if (changed) await state.store.setStatus(plan, 'recovery_required');
+        h.chat.resolveConfirm(allow: true);
+        await run;
+        expect(await File(plan.items.single.target).exists(), changed);
+        expect(
+          (await state.status(plan.id)).status,
+          changed ? 'recovery_required' : 'undone',
+        );
+      },
+    );
+  }
+  test(
+    'outside-scope undo gives a localized notice before asking approval',
+    () async {
+      final h = await _setupHarness(
+        FakeLlmClient([
+          [
+            ToolCallsReady([
+              const ChatToolCall(
+                id: 'undo',
+                name: 'undo_last_operation',
+                argumentsJson: '{}',
+              ),
+            ]),
+            StreamDone(),
+          ],
+          [TextDelta('done'), StreamDone()],
+        ]),
+      );
+      await h.tags.rewriteOne(
+        p.join(h.temp.path, 'a', '1.png'),
+        'edit',
+        label: 'AI: edit',
+      );
+      h.dataset.setSubdirectory('b');
+      h.store.readCaptionPaths.clear();
+      await h.chat.send('undo');
+      expect(
+        h.chat.entries.map((e) => e.noticeType),
+        contains(AgentNoticeType.historyOutsideScope),
+      );
+      expect(h.store.readCaptionPaths, isEmpty);
+      expect(h.tags.canUndo, isTrue);
+    },
+  );
+
+  for (final change in ['history', 'unrelated']) {
+    test(
+      'undo approval binds the exact recorded caption and entry ($change)',
+      () async {
+        final h = await _setupHarness(
+          FakeLlmClient([
+            [
+              ToolCallsReady([
+                const ChatToolCall(
+                  id: 'undo',
+                  name: 'undo_last_operation',
+                  argumentsJson: '{}',
+                ),
+              ]),
+              StreamDone(),
+            ],
+            [TextDelta('done'), StreamDone()],
+          ]),
+        );
+        final image = p.join(h.temp.path, 'a', '1.png');
+        final caption = p.join(h.temp.path, 'a', '1.ntxt');
+        await File(caption).writeAsString('changed');
+        void push(String before) => h.tags.pushOperation(
+          TagOperation(
+            label: 'AI: update',
+            edits: [
+              CaptionEdit(
+                imagePath: image,
+                captionPath: caption,
+                before: before,
+                after: 'changed',
+              ),
+            ],
+          ),
+        );
+        push('original');
+        h.store.readCaptionPaths.clear();
+        final pending = Completer<void>();
+        h.chat.addListener(() {
+          if (h.chat.pendingConfirm != null && !pending.isCompleted) {
+            pending.complete();
+          }
+        });
+        final run = h.chat.send('undo');
+        await pending.future.timeout(const Duration(seconds: 5));
+        expect(h.chat.pendingConfirm!.scope, contains(caption));
+        expect(h.chat.pendingConfirm!.scope, contains('(1)'));
+        expect(h.store.readCaptionPaths, [caption]);
+        if (change == 'history') {
+          push('different operation');
+        } else {
+          await File(p.join(h.temp.path, 'b', '1.txt')).writeAsString('other');
+        }
+        h.chat.resolveConfirm(allow: true);
+        await run;
+        expect(
+          await File(caption).readAsString(),
+          change == 'history' ? 'changed' : 'original',
+        );
+      },
+    );
+  }
   for (final change in ['scope', 'caption', 'stop']) {
     test('pending approval refuses $change changes', () async {
       SharedPreferences.setMockInitialValues({});

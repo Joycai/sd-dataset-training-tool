@@ -118,9 +118,16 @@ class ReplayResult {
     required this.restored,
     required this.failures,
     this.conflicts = 0,
+    this.outsideScope = false,
   });
 
-  const ReplayResult.none() : restored = 0, conflicts = 0, failures = const [];
+  const ReplayResult.none()
+    : restored = 0,
+      conflicts = 0,
+      outsideScope = false,
+      failures = const [];
+
+  final bool outsideScope;
 
   final int conflicts;
 
@@ -223,7 +230,8 @@ class TagOps extends ChangeNotifier {
   bool get busy => _busy;
   bool get canUndo => !_busy && _undoStack.isNotEmpty;
   bool get canRedo => !_busy && _redoStack.isNotEmpty;
-  String? get undoLabel => _undoStack.isEmpty ? null : _undoStack.last.label;
+  TagOperation? get undoOperation => _undoStack.lastOrNull;
+  String? get undoLabel => undoOperation?.label;
   String? get redoLabel => _redoStack.isEmpty ? null : _redoStack.last.label;
 
   /// Runs [body] with [busy] held for its entire duration, so a caller that
@@ -487,7 +495,9 @@ class TagOps extends ChangeNotifier {
   }
 
   void _recordUndo(TagOperation op) {
-    _undoStack.add(op);
+    _undoStack.add(
+      TagOperation(label: op.label, edits: List.unmodifiable(op.edits)),
+    );
     _redoStack.clear();
     final overflow = _undoStack.length - maxHistory;
     if (overflow > 0) {
@@ -650,6 +660,28 @@ class TagOps extends ChangeNotifier {
     required bool undo,
   }) async {
     if (_busy || from.isEmpty) return const ReplayResult.none();
+    final op = from.last;
+    final identity = dataset.scopeIdentity;
+    ReplayResult? checkScope() {
+      if (identical(op, from.lastOrNull) &&
+          identity == dataset.scopeIdentity &&
+          op.edits.every((e) => dataset.includesHistoryPath(e.captionPath))) {
+        return null;
+      }
+      return ReplayResult(
+        restored: 0,
+        outsideScope: true,
+        failures: [
+          RewriteFailure(
+            captionPath: op.edits.first.captionPath,
+            error: 'History or scope changed. Select all folders and retry.',
+          ),
+        ],
+      );
+    }
+
+    // Reject the entire entry before flushing, and recheck after the await.
+    if (checkScope() case final failure?) return failure;
     _busy = true;
     notifyListeners();
     final failures = <RewriteFailure>[];
@@ -659,7 +691,7 @@ class TagOps extends ChangeNotifier {
       await beforeMutate?.call();
       // Peeked, not popped: whether the operation leaves this stack depends
       // on every file being written.
-      final op = from.last;
+      if (checkScope() case final failure?) return failure;
       for (final edit in op.edits) {
         final text = undo ? edit.before : edit.after;
         try {

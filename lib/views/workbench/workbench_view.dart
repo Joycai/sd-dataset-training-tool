@@ -545,7 +545,9 @@ class _WorkbenchViewState extends State<WorkbenchView> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          result.conflicts > 0
+          result.outsideScope
+              ? l10n.historyOutsideScope
+              : result.conflicts > 0
               ? l10n.undoConflictHint
               : l10n.undoFailedRetryHint(result.failed),
         ),

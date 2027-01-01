@@ -13,7 +13,7 @@ class ImagePlanItem {
        sidecarFingerprints = Map.unmodifiable(sidecarFingerprints);
   final String source, target, fingerprint;
 
-  /// Source caption path -> output caption path.
+  /// Source companion path -> output companion path.
   final Map<String, String> sidecars, sidecarFingerprints;
   Map<String, dynamic> toJson() => {
     'source': source,
