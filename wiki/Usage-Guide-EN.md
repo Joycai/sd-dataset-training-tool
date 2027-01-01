@@ -32,7 +32,7 @@ Leave text fields before using navigation, anchor or workbench undo shortcuts. A
 - **Zoom & Pan**: Use the **mouse scroll wheel** to zoom in and out, and **press and hold the left mouse button** to pan the image.
 - **Image Navigation**: Click the `<` and `>` buttons on the sides of the window to quickly navigate back and forth through the entire image list without closing the window.
 - **Reset View**: If the image is zoomed or moved out of view, click the "Fit to Screen" button at the bottom to reset its state.
-- **Save Image**: Click the "Download" button to save the currently previewed image to any other location on your machine.
+- **Save Image**: Click the download icon to copy the current image to your Downloads folder under its original name. The app skips the copy if the destination is the original image. **It overwrites any other file with the same name**, so move any copy you want to keep first. When exporting settings, the tag library or the dictionary as JSON, choose a destination in the save dialog.
 
 ### Tag Filter Expressions
 

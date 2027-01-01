@@ -37,6 +37,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # Exercise desktop saves with a temporary Downloads folder and a mock panel.
+  file_picker_darwin: ^2.7.1
+  path_provider_platform_interface: ^2.1.3
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
   # Windows installer packaging (`dart run msix:create`); build-time only.
