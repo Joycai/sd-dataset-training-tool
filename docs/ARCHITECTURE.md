@@ -1,4 +1,12 @@
-# Code layout
+# Dataset Toolkit 架构 / Code layout
+
+[开发指南 / Developer guide](README.md) · [测试 / Testing](TESTING.md)
+
+## 依赖方向 / Dependencies
+
+`lib/` 按层组织。下表第三列列出每层可依赖的项目内部目录。
+修改规则时一并更新 [检查器](../tool/check_layers.dart) 和[对应测试](../test/tool/check_layers_test.dart)。
+状态层和助手工具层有意相互调用，服务层不能反向导入状态层。
 
 Layer-first layout under `lib/`. Each layer may import only what its row
 lists in the "May import" column; anything else is a layering violation.
@@ -33,17 +41,69 @@ Inside `views/`:
 - `image_preview_window.dart`: the root widget of the separate preview window,
   which `main.dart` runs in its own engine.
 
-## Conventions
+## 模块职责与生命周期 / Responsibilities and lifetimes
+
+[启动入口](../lib/main.dart) 在每个引擎创建应用状态。[工作台](../lib/views/workbench/workbench_view.dart)
+通过 `ChangeNotifierProvider.value` 暴露已有对象，销毁时解除订阅、清除回调并释放自己创建的控制器。
+弹窗需要工作台对象时显式传入引用。关闭弹窗只能释放弹窗自己创建的资源。
+
+The entry point builds application state per engine. The workbench exposes
+existing instances through providers and disposes its own controllers.
+Dialogs borrow shared services and release their own subscriptions and clients.
+
+| 所有者 / Owner | 模块 / Module | 职责 / Responsibility |
+| --- | --- | --- |
+| 应用 / App | [AppState](../lib/state/app_state.dart) | 应用配置、模型档案、标签库和词典服务。Owns settings, provider profiles, the tag library and glossary services. |
+| 工作台 / Workbench | [DatasetState](../lib/state/dataset_state.dart) · [EditorSession](../lib/state/editor_session.dart) | 前者管扫描、目录范围、索引和选中项，后者管单图草稿、目标和保存重试。One indexes the dataset, the other owns the current draft and save lifecycle. |
+| 工作台 / Workbench | [TagOps](../lib/state/tag_ops.dart) · [BatchTagState](../lib/state/batch_tag_state.dart) | 共享写操作互斥及字幕历史。批次固定目标与服务器。Coordinates exclusive writes, caption undo and the batch snapshot. |
+| 工作台 / Workbench | [AgentChatState](../lib/state/agent_chat_state.dart) · [AgentSession](../lib/agent/agent_session.dart) | 聊天状态创建会话，处理确认与取消。会话驱动模型和工具循环。Chat owns the session and approval UI, the session dispatches tools. |
+| 工作台 / Workbench | [ImageOperationState](../lib/state/image_operation_state.dart) | 图像操作使用[独立日志](../lib/services/image_operation_store.dart)，按操作 ID 恢复。Image recovery uses a separate journal and operation IDs. |
+| 弹窗 / Dialog | [LlmProfileEditor](../lib/state/llm_profile_editor.dart) · [DataTransfer](../lib/state/data_transfer.dart) | 编辑和导入配置时按来源隔离密钥。Edits and imports pair credentials with their HTTP origin. |
+| 词典 / Dictionary | [DictionaryBrowser](../lib/state/dictionary_browser.dart) · [DictionaryEditor](../lib/state/dictionary_editor.dart) · [DictionaryLookup](../lib/state/dictionary_lookup.dart) | 查询缓存、本地变更和远端请求分别管理。Separates cached queries, local edits and cancellable lookups. |
+| 服务进程 / Server | [ModelRuntime](../AiApiServer/modules/model_runtime.py) · [参数映射 / Parameters](../AiApiServer/modules/model_parameters.py) | 在同一设备锁内启动模型和推理。请求参数与目录默认值隔离。Serializes startup and inference while keeping catalog defaults independent of requests. |
+
+## 关键数据流 / Data flow
+
+```mermaid
+flowchart LR
+    UI["工作台 / Workbench"] --> E["EditorSession"]
+    UI --> B["BatchTagState"]
+    B --> AI["AiTaggerService"]
+    AI --> HTTP["Flask / ModelRuntime"]
+    HTTP -->|JSON| AI
+    AI -->|AiInterrogateResponse| B
+    B -->|独占写入与历史 / exclusive writes and history| T["TagOps"]
+    E --> S["DatasetStore"]
+    T --> S
+    B --> S
+    S -->|原子替换 / atomic rename| F["字幕文件 / Caption file"]
+    E -->|onSaved| D["DatasetState"]
+    T -->|queueCaptionWrite| D
+    B -->|queueCaptionWrite| D
+    D -->|notifyListeners| UI
+```
+
+1. **切换 / Switch** — 扫描先暂存结果。保存旧草稿并准备新会话后才提交字幕类型。写入失败时保留旧会话，过期请求不能覆盖新选择。
+   Stage the scan, flush the old draft and prepare the next session before publishing a type change. A failed write preserves the draft.
+2. **写入 / Write** — [DatasetStore](../lib/services/dataset_store.dart) 在替换文件前检查操作上下文。读失败的占位内容不能保存。多张图片可能共用一个字幕文件，因此按字幕路径同步全部相关图片。
+   Check the operation context before replacing the file. Block placeholder saves after read failures and update all images sharing the same caption path.
+3. **历史 / History** — 撤销与重做先比较磁盘内容。遇到较新的手改时报告冲突。标签库和词典编辑不进入字幕历史。
+   Replay checks current content and reports conflicts. Library and glossary changes stay outside caption history.
+
+字幕读写集中在文件服务。上传图片时 [AiTaggerService](../lib/services/ai_tagger_service.dart) 在服务层直接读字节，界面用 `Image.file` 或 `FileImage` 解码图片。助手的外部 LLM 客户端与可选 Python 服务分开配置。参见[接口约定](../AiApiServer/API.md)和[安全指南](../wiki/数据安全与恢复-CN.md)。
+
+The upload client reads image bytes in the service layer. UI image decoding is the documented exception. The assistant's LLM clients and the optional Python service use separate configuration. See [data safety](../wiki/Data-Safety-EN.md).
+
+## 开发约定 / Conventions
 
 - Files are `snake_case.dart` and named after their main public class or
   concept, one per file. Private helper widgets stay in the file that uses
   them, and so do top-level helpers nothing else calls (make them `_private`).
   `widgets/panel_widgets.dart` is the exception: it is the kit of small shared
   panel pieces (buttons, search field, glass surfaces, …).
-- Only `services/` reads or writes files. Other layers hold `File` objects as
-  paths and call a service (the one exception is the UI decoding images with
-  `Image.file`/`FileImage`): dataset images and captions go through the
-  `DatasetStore` that `DatasetState.store` exposes. `tool/check_layers.dart`
+- Keep file access in `services/`. State and agent code use the
+  `DatasetStore` exposed by `DatasetState.store` for image and caption I/O.
+  The upload and display exceptions are described above. The layer checker
   flags direct calls such as `.readAsString(` or `.exists(` by method name.
 - Inside `lib/`, import with relative paths (`prefer_relative_imports`).
   Tests import `lib/` with `package:dataset_training_tool/...`; `test/tool/`
@@ -54,21 +114,6 @@ Inside `views/`:
   `prompt_preset_test`) sits with that model in `test/models/`, even though it
   also drives `state/` and `views/`.
   `test/widget_test.dart` is the app smoke test; `test/tool/` tests `tool/`.
-- Before pushing, run the same checks CI runs (after `flutter pub get`, so the
-  formatter sees the package's language version):
-
-  ```bash
-  flutter pub get
-  flutter gen-l10n
-  git status --porcelain lib/l10n
-  dart format --output=none --set-exit-if-changed lib test tool
-  flutter analyze
-  dart run tool/check_layers.dart
-  flutter test
-  ```
-
-The localization status must be empty, including untracked generated files. Review
-and commit any intended generated output before running the gate again.
-Documentation-only edits require path and content checks rather than app tests.
-
-Lint rules live in `analysis_options.yaml`, on top of `flutter_lints`.
+- 提交前按[测试指南](TESTING.md)运行受影响的检查。分析规则见
+  [analysis_options.yaml](../analysis_options.yaml)。
+  Follow the testing guide before pushing. The analyzer configuration builds on `flutter_lints`.

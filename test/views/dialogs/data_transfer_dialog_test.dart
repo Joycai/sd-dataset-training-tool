@@ -40,17 +40,19 @@ void main() {
     if (await temp.exists()) await temp.delete(recursive: true);
   });
 
-  Widget harness(Widget Function(BuildContext context) body) =>
-      ChangeNotifierProvider.value(
-        value: appState,
-        child: MaterialApp(
-          theme: buildAppTheme(Brightness.dark),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          locale: const Locale('en'),
-          home: Scaffold(body: Builder(builder: body)),
-        ),
-      );
+  Widget harness(
+    Widget Function(BuildContext context) body, {
+    Locale locale = const Locale('en'),
+  }) => ChangeNotifierProvider.value(
+    value: appState,
+    child: MaterialApp(
+      theme: buildAppTheme(Brightness.dark),
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: locale,
+      home: Scaffold(body: Builder(builder: body)),
+    ),
+  );
 
   testWidgets('settings has a data section with export and import', (
     tester,
@@ -162,6 +164,64 @@ void main() {
     expect(appState.promptPresets.single.title, 'from file');
     expect(appState.llmProviders, isEmpty);
   });
+
+  for (final language in ['en', 'zh']) {
+    testWidgets(
+      'cross-origin overwrite warns about removed keys in $language',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(800, 600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        const original = LlmProvider(
+          id: 'a',
+          name: 'Example',
+          baseUrl: 'https://old.example.test',
+          apiKey: 'fake-key',
+        );
+        await appState.updateLlmProviders([original]);
+        final bundle = DataBundle(
+          providers: [
+            original.copyWith(baseUrl: 'https://new.example.test', apiKey: ''),
+          ],
+        );
+        await tester.pumpWidget(
+          harness(
+            (context) => TextButton(
+              onPressed: () => runDataImport(context, bundle.encode()),
+              child: const Text('open'),
+            ),
+            locale: Locale(language),
+          ),
+        );
+        final l10n = AppLocalizations.of(tester.element(find.text('open')))!;
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        final zh = language == 'zh';
+        expect(
+          find.textContaining(zh ? '仅保留同源地址' : 'only for the same origin'),
+          findsOneWidget,
+        );
+        final warning = find.textContaining(
+          zh ? '协议、主机或端口' : 'scheme, host or port',
+        );
+        await tester.ensureVisible(warning);
+        await tester.pumpAndSettle();
+        expect(warning.hitTestable(), findsOneWidget);
+        expect(appState.llmProviders.single.apiKey, original.apiKey);
+        await tester.tap(find.text(l10n.dataImportModeOverwrite));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, l10n.dataImportConfirm),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          appState.llmProviders.single.baseUrl,
+          'https://new.example.test',
+        );
+        expect(appState.llmProviders.single.apiKey, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('a file that is not an export is refused', (tester) async {
     await tester.pumpWidget(

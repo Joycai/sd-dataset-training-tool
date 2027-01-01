@@ -2826,7 +2826,7 @@ abstract class AppLocalizations {
   /// No description provided for @agentTokenCapDesc.
   ///
   /// In en, this message translates to:
-  /// **'Stops a conversation once it has spent this many tokens. Every turn re-sends the whole history, so batch work spends it fast — raise it, or start a new conversation when it runs out. Applies to the next conversation.'**
+  /// **'Limit total tokens used per conversation, starting with the next one. Each request may compact history and keeps at most the 4 most recent images.'**
   String get agentTokenCapDesc;
 
   /// No description provided for @agentTokenCapUnlimited.
@@ -2904,7 +2904,7 @@ abstract class AppLocalizations {
   /// No description provided for @agentConfirmWritesDesc.
   ///
   /// In en, this message translates to:
-  /// **'Ask before the assistant modifies caption files; every change stays undoable either way'**
+  /// **'Unless you select “Allow all this conversation”, ask before the assistant edits captions, deletes library tags or groups, or applies or undoes image operations. Caption undo excludes tag library and dictionary changes.'**
   String get agentConfirmWritesDesc;
 
   /// No description provided for @promptPresetsTitle.
@@ -4703,7 +4703,7 @@ abstract class AppLocalizations {
   /// No description provided for @dataImportDesc.
   ///
   /// In en, this message translates to:
-  /// **'Restore from an export file; nothing already here is deleted'**
+  /// **'Restore from an export. If the provider origin changes and the file has no matching API key, the old key is cleared. Enter the key for the new address.'**
   String get dataImportDesc;
 
   /// No description provided for @dataImportAction.
