@@ -17,6 +17,25 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/pump_until.dart';
+
+/// Missing folders never trigger a dataset notification. Observe completion
+/// of the real existence check before asserting that no scan was started.
+class _DirectoryProbe implements Directory {
+  _DirectoryProbe(this.directory);
+
+  final Directory directory;
+  bool? result;
+
+  @override
+  Future<bool> exists() async {
+    return result = await directory.exists();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Future<AppState> _createAppState({Map<String, Object> prefs = const {}}) async {
   SharedPreferences.setMockInitialValues(prefs);
   final appState = AppState(SettingsService());
@@ -396,32 +415,49 @@ void main() {
 
     final openFolder = find.text('Open Folder');
     final loading = find.byType(CircularProgressIndicator);
-    Future<void> start(String directory) async {
-      final appState = await _createAppState(
-        prefs: {'browsingDirectory': directory},
-      );
-      await tester.pumpWidget(_wrapApp(appState));
-      // The existence check and the scan are real disk IO, each finishing
-      // outside the fake clock: let real time pass, then pump, until the
-      // assets panel shows a finished scan (or clearly never will).
-      for (
-        var i = 0;
-        i < 50 &&
-            (openFolder.evaluate().isNotEmpty || loading.evaluate().isNotEmpty);
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
-    }
-
-    await start('${folder.path}/missing');
+    final missing = Directory('${folder.path}/missing');
+    final probe = _DirectoryProbe(missing);
+    final parentZone = Zone.current;
+    final absent = await _createAppState(
+      prefs: {'browsingDirectory': missing.path},
+    );
+    await IOOverrides.runZoned(
+      () => tester.pumpWidget(_wrapApp(absent)),
+      createDirectory: (path) =>
+          path == missing.path ? probe : parentZone.run(() => Directory(path)),
+    );
+    await tester.runAsync(
+      () => pumpUntilReal(
+        tester,
+        () => probe.result != null,
+        reason: 'missing last directory check',
+      ),
+    );
+    expect(probe.result, isFalse);
+    await tester.pump();
+    expect(
+      tester.element(find.byType(AssetsPanel)).read<DatasetState>().generation,
+      0,
+    );
     expect(openFolder, findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
-    await start(folder.path);
+    final present = await _createAppState(
+      prefs: {'browsingDirectory': folder.path},
+    );
+    await tester.pumpWidget(_wrapApp(present));
+    final dataset = tester
+        .element(find.byType(AssetsPanel))
+        .read<DatasetState>();
+    await tester.runAsync(
+      () => pumpUntilReal(
+        tester,
+        () => dataset.rootPath == folder.path && !dataset.isLoading,
+        reason: 'scan of the restored folder',
+      ),
+    );
+    expect(dataset.error, isNull);
+    expect(dataset.totalCount, 1);
     expect(loading, findsNothing);
     expect(openFolder, findsNothing);
     expect(find.text('001.png'), findsWidgets);

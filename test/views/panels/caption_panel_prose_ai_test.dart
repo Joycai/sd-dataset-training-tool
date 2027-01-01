@@ -138,16 +138,12 @@ void main() {
     return session;
   }
 
-  /// Fires the panel's AI action the way the toolbar button and Ctrl+E do.
-  /// It reads the image off disk, so it has to run outside the fake-async
-  /// zone; the pump afterwards renders whatever it changed.
-  Future<void> runAi(WidgetTester tester, ShortcutRelay relay) async {
-    await tester.runAsync(() async {
-      relay.runAiForCurrentImage!();
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pump();
-  }
+  // The relay exposes a VoidCallback, but the panel registers its async
+  // action directly. Await that action through the final editor update.
+  Future<void> runAi(ShortcutRelay relay) =>
+      (relay.runAiForCurrentImage! as Future<void> Function())().timeout(
+        const Duration(seconds: 10),
+      );
 
   testWidgets('a caption model describes the image into the sentence list', (
     tester,
@@ -177,7 +173,8 @@ void main() {
     );
     expect(button.onPressed, isNotNull);
 
-    await runAi(tester, relay);
+    await tester.runAsync(() => runAi(relay));
+    await tester.pump();
 
     // The description lands as sentences, split like a typed one would be.
     expect(
@@ -191,59 +188,68 @@ void main() {
     expect(ai.hasResultFor(image.path), isFalse);
   });
 
-  for (final switchBack in [false, true]) {
-    testWidgets(
-      'drops a late description after switching ${switchBack ? 'away and back' : 'images'}',
-      (tester) async {
-        tester.view.physicalSize = const Size(1400, 900);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
+  for (final (name, switchAway, switchBack) in [
+    ('waits for the held description before updating the editor', false, false),
+    ('drops a late description after switching images', true, false),
+    ('drops a late description after switching away and back', true, true),
+  ]) {
+    testWidgets(name, (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-        late Completer<void> requested;
-        late Completer<void> release;
-        final ai = buildAi(
-          description: 'Stale description.',
-          beforeResponse: () {
-            requested.complete();
-            return release.future;
-          },
-        );
-        addTearDown(ai.dispose);
-        await ai.refreshModels();
-        await ai.setModelName('joycaption');
-        final relay = ShortcutRelay();
-        final session = await open(
-          tester,
-          ai: ai,
-          relay: relay,
-          format: CaptionFormat.prose,
-          captionText: 'First.',
-        );
-        await tester.runAsync(() async {
-          requested = Completer<void>();
-          release = Completer<void>();
-          final done = Completer<void>();
-          ai.addListener(() {
-            if (!ai.running && !done.isCompleted) done.complete();
-          });
-          final other = await File(
-            p.join(tempDir.path, '002.png'),
-          ).writeAsBytes(_pngBytes);
-          relay.runAiForCurrentImage!();
-          await requested.future;
-          await session.load(other, '.ntxt', format: CaptionFormat.prose);
+      late Completer<void> requested;
+      late Completer<void> release;
+      final ai = buildAi(
+        description: 'Delayed description.',
+        beforeResponse: () {
+          requested.complete();
+          return release.future;
+        },
+      );
+      addTearDown(ai.dispose);
+      await ai.refreshModels();
+      await ai.setModelName('joycaption');
+      final relay = ShortcutRelay();
+      final session = await open(
+        tester,
+        ai: ai,
+        relay: relay,
+        format: CaptionFormat.prose,
+        captionText: 'First.',
+      );
+      await tester.runAsync(() async {
+        requested = Completer<void>();
+        release = Completer<void>();
+        final other = await File(
+          p.join(tempDir.path, '002.png'),
+        ).writeAsBytes(_pngBytes);
+        final action = runAi(relay);
+        try {
+          await requested.future.timeout(const Duration(seconds: 10));
+          expect(ai.running, isTrue);
+          expect(session.captionController.text, 'First.');
+          if (switchAway) {
+            await session.load(other, '.ntxt', format: CaptionFormat.prose);
+          }
           if (switchBack) {
             await session.load(image, '.ntxt', format: CaptionFormat.prose);
           }
+        } finally {
           release.complete();
-          await done.future;
-          await Future<void>.delayed(Duration.zero);
-        });
-        await tester.pump();
+          await action;
+        }
+      });
+      await tester.pump();
+      expect(ai.running, isFalse);
+      if (switchAway) {
         expect(session.captionController.text, switchBack ? 'First.' : '');
         expect(session.saveState, SaveState.clean);
-      },
-    );
+      } else {
+        expect(session.captionController.text, 'First. Delayed description.');
+        expect(find.text('Delayed description.'), findsOneWidget);
+      }
+    });
   }
 
   testWidgets(
@@ -267,7 +273,10 @@ void main() {
         captionText: 'A girl smiles.',
       );
 
-      await runAi(tester, relay);
+      // This branch opens the parameters dialog and awaits its dismissal.
+      // Observe the refusal while the dialog is still open.
+      relay.runAiForCurrentImage!();
+      await tester.pumpAndSettle();
 
       expect(session.captionController.text, 'A girl smiles.');
       expect(

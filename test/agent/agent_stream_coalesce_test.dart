@@ -67,20 +67,20 @@ void main() {
     },
   );
 
-  test(
+  testWidgets(
     'a pending delta notification still fires without a structural event',
-    () async {
+    (tester) async {
       var notifications = 0;
       chat.addListener(() => notifications++);
 
       final controller = StreamController<AgentUiEvent>();
       final consumed = chat.consumeEventsForTest(controller.stream);
       controller.add(AgentTextDelta('hello'));
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
       // The delta's notification is deferred, not dropped: it arrives once the
       // coalescing window elapses even though nothing else happens.
       expect(notifications, 0);
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 60));
       expect(notifications, 1);
       expect(chat.entries.last.text, 'hello');
 
@@ -89,28 +89,56 @@ void main() {
     },
   );
 
-  test(
-    'structural events notify immediately, not on the delta timer',
-    () async {
-      var notifications = 0;
-      chat.addListener(() => notifications++);
-
-      final controller = StreamController<AgentUiEvent>();
-      final consumed = chat.consumeEventsForTest(controller.stream);
-      controller.add(AgentTextDelta('thinking...'));
-      controller.add(
-        AgentToolStarted(
-          const ChatToolCall(id: 'c1', name: 'echo', argumentsJson: '{}'),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-      // The tool card must appear the moment the call starts — it flushes the
-      // pending delta along with it instead of waiting out the timer.
-      expect(notifications, greaterThanOrEqualTo(1));
-      expect(chat.entries.last.toolName, 'echo');
-
+  testWidgets('a later delta starts a new notification window', (tester) async {
+    final messages = <String>[];
+    chat.addListener(() => messages.add(chat.entries.last.text));
+    final controller = StreamController<AgentUiEvent>();
+    final consumed = chat.consumeEventsForTest(controller.stream);
+    try {
+      for (final text in ['first', 'second']) {
+        final count = messages.length;
+        controller.add(AgentTextDelta(text));
+        controller.add(AgentTextDelta('!'));
+        await tester.pump();
+        expect(messages, hasLength(count));
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(messages, hasLength(count + 1));
+      }
+      expect(messages, ['first!', 'first!second!']);
+    } finally {
       await controller.close();
       await consumed;
-    },
-  );
+    }
+  });
+
+  testWidgets('structural events notify immediately, not on the delta timer', (
+    tester,
+  ) async {
+    var notifications = 0;
+    chat.addListener(() => notifications++);
+
+    final controller = StreamController<AgentUiEvent>();
+    final consumed = chat.consumeEventsForTest(controller.stream);
+    controller.add(AgentTextDelta('thinking...'));
+    controller.add(
+      AgentToolStarted(
+        const ChatToolCall(id: 'c1', name: 'echo', argumentsJson: '{}'),
+      ),
+    );
+    await tester.pump();
+    // The tool card must appear the moment the call starts — it flushes the
+    // pending delta along with it instead of waiting out the timer.
+    expect(notifications, greaterThanOrEqualTo(1));
+    expect(chat.entries.last.toolName, 'echo');
+    final immediateCount = notifications;
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(
+      notifications,
+      immediateCount,
+      reason: 'the delta timer was cancelled',
+    );
+
+    await controller.close();
+    await consumed;
+  });
 }

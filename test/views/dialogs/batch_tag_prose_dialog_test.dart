@@ -19,6 +19,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/pump_until.dart';
+
 /// What the batch dialog says about a run it just finished under a prose
 /// caption type. Its own fixture rather than [batch_tag_dialog_test]'s,
 /// because this one needs a fake server to actually complete a run and that
@@ -64,6 +66,9 @@ void main() {
   });
 
   setUp(() async {
+    replies = 0;
+    pauseAfter = 0;
+    pause = null;
     SharedPreferences.setMockInitialValues({});
     appState = AppState(SettingsService());
     await appState.loadSettings();
@@ -137,26 +142,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Presses Start and lets the (unawaited) run finish.
-  ///
-  /// The run is started from inside the fake-async zone, so its continuations
-  /// only advance when the test pumps — but each interrogation and each
-  /// caption write is real IO that only advances on the real event loop. One
-  /// wait plus one pump therefore deadlocks halfway through; the two have to
-  /// alternate until the run reports itself done.
-  Future<void> runToCompletion(WidgetTester tester) async {
-    await tester.tap(find.widgetWithText(FilledButton, 'Start'));
-    await tester.pump();
-    for (var i = 0; i < 40 && batch.running; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-    expect(batch.running, isFalse, reason: 'the run never finished');
-    // The notification that ended the run may have landed during a real-time
-    // slice; settle so the dialog is showing the summary, not a stale frame.
+  /// Start and finish in the real I/O zone. Only render the summary after
+  /// the batch has finished its last write and published the final counts.
+  Future<bool> runToCompletion(WidgetTester tester) async {
+    final completed = await tester.runAsync(() async {
+      await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+      await batch.whenIdle.timeout(const Duration(seconds: 10));
+      return true;
+    });
+    // runAsync has already recorded the original error on failure. Don't
+    // wait on a spinning progress indicator or add unrelated assertions.
+    if (completed != true) return false;
     await tester.pumpAndSettle();
+    return true;
   }
 
   for (final processed in [0, 1]) {
@@ -177,17 +175,19 @@ void main() {
         await File('${tempDir.path}/002.png').writeAsBytes([1, 2, 3]);
         await rescan();
       });
-      replies = 0;
       pauseAfter = processed;
-      pause = Completer<void>();
       await open(tester);
-      await tester.tap(find.widgetWithText(FilledButton, 'Start'));
-      for (var i = 0; i < 60 && replies <= processed; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      final paused = await tester.runAsync(() async {
+        pause = Completer<void>();
+        await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+        await pumpUntilReal(
+          tester,
+          () => replies > processed,
+          reason: 'interrogation after $processed completed files',
         );
-        await tester.pump();
-      }
+        return true;
+      });
+      if (paused != true) return;
       expect(replies, processed + 1);
       await tester.tap(find.text('Run in background'));
       await tester.pumpAndSettle();
@@ -196,8 +196,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Run in background'), findsOneWidget);
-      pause!.complete();
-      pause = null;
+      final completed = await tester.runAsync(() async {
+        pause!.complete();
+        await batch.whenIdle.timeout(const Duration(seconds: 10));
+        return true;
+      });
+      if (completed != true) return;
       await tester.pumpAndSettle();
       expect(batch.running, isFalse);
       expect(batch.completed, processed);
@@ -220,7 +224,7 @@ void main() {
     batch.beforeMutate = () async => false;
     await scanProse(tester);
     await open(tester);
-    await runToCompletion(tester);
+    if (!await runToCompletion(tester)) return;
 
     expect(find.text('Save failed'), findsOneWidget);
     expect(find.text('Batch AI description finished'), findsNothing);
@@ -233,7 +237,7 @@ void main() {
     await batch.setMode(BatchTagMode.recognizeOnly);
     await scanProse(tester);
     await open(tester);
-    await runToCompletion(tester);
+    if (!await runToCompletion(tester)) return;
 
     expect(batch.changed, 1);
     expect(batch.failed, 0);
@@ -251,7 +255,7 @@ void main() {
     await batch.setMode(BatchTagMode.recognizeOnly);
     await scanProse(tester);
     await open(tester);
-    await runToCompletion(tester);
+    if (!await runToCompletion(tester)) return;
 
     expect(ai.compareMode, isFalse);
     await tester.runAsync(() async {
