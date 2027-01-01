@@ -47,6 +47,7 @@ void main(List<String> args) async {
           ChangeNotifierProvider.value(
             value: appState,
             child: ImagePreviewWindow(
+              locale: appState.currentLocale,
               windowController: windowController,
               args: arguments,
             ),

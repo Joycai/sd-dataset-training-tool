@@ -178,7 +178,7 @@ packages:
     source: hosted
     version: "13.6.3"
   file_picker_darwin:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: file_picker_darwin
       sha256: aaba39cfab1d393faeb2ab1dd7acbf5e7e0ec72d5dda536fced126a3a34a4e18
@@ -518,7 +518,7 @@ packages:
     source: hosted
     version: "2.2.3"
   path_provider_platform_interface:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: path_provider_platform_interface
       sha256: "484838772624c3a4b94f1e44a3e19897fee738f2d5c4ce448443b0417f7c9dda"

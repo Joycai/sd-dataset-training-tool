@@ -1,16 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
-import 'package:file_saver/file_saver.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
+
+import '../l10n/app_localizations.dart';
+import '../l10n/delegates.dart';
+import '../services/preview_image_save.dart';
 
 class ImagePreviewWindow extends StatefulWidget {
+  final Locale locale;
   final WindowController windowController;
   final Map<String, dynamic> args;
 
   const ImagePreviewWindow({
     super.key,
+    required this.locale,
     required this.windowController,
     required this.args,
   });
@@ -59,11 +63,17 @@ class _ImagePreviewWindowState extends State<ImagePreviewWindow> {
     _transformationController.value = Matrix4.identity();
   }
 
-  Future<void> _saveImage() async {
+  Future<void> _saveImage(BuildContext context) async {
     if (_imagePaths.isEmpty) return;
-    final currentPath = _imagePaths[_currentIndex];
-    final fileName = p.basename(currentPath);
-    await FileSaver.instance.saveFile(name: fileName, file: File(currentPath));
+    try {
+      await savePreviewImage(_imagePaths[_currentIndex]);
+    } catch (error) {
+      debugPrint('Image save failed: $error');
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.saveFailed)),
+      );
+    }
   }
 
   @override
@@ -76,6 +86,9 @@ class _ImagePreviewWindowState extends State<ImagePreviewWindow> {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      locale: widget.locale,
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         backgroundColor: Colors.black,
         body: Column(
@@ -128,10 +141,12 @@ class _ImagePreviewWindowState extends State<ImagePreviewWindow> {
                     onPressed: _resetZoom,
                   ),
                   const SizedBox(width: 20),
-                  IconButton(
-                    icon: const Icon(Icons.download, color: Colors.white),
-                    tooltip: 'Save Image',
-                    onPressed: _saveImage,
+                  Builder(
+                    builder: (context) => IconButton(
+                      icon: const Icon(Icons.download, color: Colors.white),
+                      tooltip: AppLocalizations.of(context)!.save,
+                      onPressed: () => _saveImage(context),
+                    ),
                   ),
                 ],
               ),
